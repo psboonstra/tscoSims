@@ -4,6 +4,12 @@
 # Inputs (set in run_sims.R, defaults supplied here so the file can be sourced
 # on its own to inspect the design):
 #   scenario_seq, n_seq, sims_per_scenario, reps_per_array
+#
+# The packages are attached here as well as in run_sims.R so that
+#   Rscript -e 'source("sim_functions/scenario_setup.R"); total_num_arrays'
+# works from a bare shell. Note that the number it prints is for the DEFAULTS
+# above, not for run_sims.R's config block; see step 4 in run_sims.R.
+suppressPackageStartupMessages({library(dplyr); library(tidyr); library(tibble)})
 
 if (!exists("scenario_seq")) {
   scenario_seq <- c("null", "po_alt", "cppo_alt", "tsco_alt", "tsco_alt_stage2", "none_true")

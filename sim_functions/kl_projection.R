@@ -158,6 +158,10 @@ kl_pseudo_data <- function(grid, p_true, levels_y, tol = 0) {
 ## ---------------------------------------------------------------------------
 
 kl_fit_po <- function(pseudo, levels_y) {
+  # cumulative() warns unless the response is an ordered factor, and
+  # multinomial() warns if it is, so the conversion is local to the
+  # cumulative-link fitters. The level order is what the fit uses either way.
+  pseudo$Y <- factor(pseudo$Y, levels = levels_y, ordered = TRUE)
   fit <- VGAM::vglm(
     Y ~ A + W, data = pseudo, weights = pseudo$wt,
     family = VGAM::cumulative(link = "logitlink", parallel = TRUE, reverse = FALSE)
@@ -191,6 +195,7 @@ kl_fit_mr <- function(pseudo, levels_y) {
 # inside the admissibility bound of about -0.12 on the exposed face. The
 # assertion below makes that a standing check rather than a one-off.
 kl_fit_cppo <- function(pseudo, levels_y, G = cppo_G(levels_y), min_slack = 1e-3) {
+  pseudo$Y <- factor(pseudo$Y, levels = levels_y, ordered = TRUE)   # see kl_fit_po
   fit <- VGAM::vglm(
     Y ~ A + W, data = pseudo, weights = pseudo$wt,
     family = VGAM::cumulative(link = "logitlink", parallel = FALSE, reverse = FALSE),
@@ -275,7 +280,18 @@ kl_projection <- function(scenario, method, levels_y, cutoff_level = "5",
   if (is.null(fitters)) fitters <- kl_fitters(levels_y, cutoff_level, cutoff_level2)
   if (!method %in% names(fitters)) stop("No projection fitter for method: ", method)
 
-  f <- fitters[[method]](pseudo)
+  # The outer Gauss-Hermite nodes carry weights down to 1e-30, so VGAM floors
+  # the working weights of those pseudo-rows and warns once per IRLS step.
+  # The floor changes the step, not the fixed point (the score is unaffected):
+  # refitting without the sub-1e-12 rows moves the coefficients by ~1e-10.
+  # Only that warning is muffled; anything else still surfaces.
+  f <- withCallingHandlers(
+    fitters[[method]](pseudo),
+    warning = function(w) {
+      if (grepl("working weights variable 'wz' have been replaced", conditionMessage(w), fixed = TRUE))
+        invokeRestart("muffleWarning")
+    }
+  )
   q_star <- f$predict(grid[, c("A", "W")])
 
   list(

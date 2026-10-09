@@ -419,6 +419,20 @@ write.csv(decomp, "summaries/decomposition_results.csv", row.names = FALSE)
 # diff_mcse unchanged. This is the decomposition's payoff: it says whether a
 # method wins because its class fits the truth better or because it estimates
 # more cheaply, and those two have different implications for a referee.
+#
+# RELATIVE DIFFERENCE. `rel_diff` is the ratio of means mean(diff) /
+# mean(R_ref): the percent change in EXPECTED score relative to the reference
+# (as a fraction; multiply by 100 to report). It is a ratio of two means from
+# the same replicates, so its Monte Carlo error has to carry their covariance.
+# The delta-method linearization that does not divide by mean(diff) -- which
+# is near zero for a model that ties the reference -- is
+#
+#     mcse(rel_diff) = mcse( diff_i - rel_diff * R_ref_i ) / mean(R_ref)
+#
+# i.e. the MCSE of the mean of the linearization residuals, scaled by the
+# denominator. This is NOT the mean of per-replicate ratios diff_i / R_ref_i,
+# which is a different estimand (weighted by 1 / R_ref_i and unstable when a
+# replicate's reference score is small).
 paired <- NULL
 if (have_reference) paired <-
   scored %>%
@@ -453,6 +467,12 @@ if (have_reference) paired <-
     # see the naming note above the join.
     at_projection_diff = first(A_diff),
     estimation_diff = mean_diff - first(A_diff),
+    # Relative to the reference: ratio of means, delta-method MCSE (see the
+    # note above). `rel_lower` / `rel_upper` are +/- 1.96 MCSE.
+    rel_diff = mean(diff) / mean(R_ref),
+    rel_diff_mcse = safe_mean_mcse(diff - rel_diff * R_ref) / mean(R_ref),
+    rel_lower = rel_diff - 1.96 * rel_diff_mcse,
+    rel_upper = rel_diff + 1.96 * rel_diff_mcse,
     .groups = "drop"
   )
 
@@ -578,6 +598,85 @@ write.csv(design, "summaries/design_sparsity.csv", row.names = FALSE)
 
 
 ## -----------------------------
+# Treatment effects on the probability scale. score_method() stores, per
+# replicate, the marginal probability of each category in each arm under
+# the fit (risk_hat_a<a>_k<k>) and under the truth (risk_true_*), averaged
+# over W on the evaluation grid. The risk difference
+#
+#     Delta_k = r_k(1) - r_k(0),   r_k(a) = E_W[ Pr(Y = k | A = a, W) ]
+#
+# is the one effect scale on which all model classes are comparable, and
+# for k = 5 it is the mortality effect of the ECMO example -- the quantity
+# PO is forced to get wrong when the treatment moves the non-fatal
+# categories without moving death. Reported per (scenario, n, method,
+# category): the true value, bias of the estimate with its MCSE, and RMSE
+# (MCSE of the RMSE by the delta method from the MCSE of the MSE). Bias that
+# does not shrink with n is approximation error on this estimand; RMSE says
+# whether the extra variance of a richer class eats its bias advantage at
+# the sample sizes run. Score files from before these columns existed are
+# skipped with a message.
+risk_cols <- grep("^risk_hat_a[01]_k", names(all_scores), value = TRUE)
+rd <- NULL
+if (length(risk_cols) > 0L) {
+  rd_long <-
+    scored %>%
+    filter(pred_ok) %>%
+    select(scenario, n, method, data_seed, starts_with("risk_hat_"), starts_with("risk_true_")) %>%
+    pivot_longer(starts_with("risk_"),
+                 names_to = c("which", "arm", "category"),
+                 names_pattern = "^risk_(hat|true)_a([01])_k(.+)$",
+                 values_to = "risk") %>%
+    pivot_wider(names_from = c(which, arm), values_from = risk, names_glue = "{which}_a{arm}") %>%
+    mutate(rd_hat = hat_a1 - hat_a0, rd_true = true_a1 - true_a0)
+
+  rd <-
+    rd_long %>%
+    group_by(scenario, n, method, category) %>%
+    summarize(
+      n_rep = n(),
+      rd_true = first(rd_true),
+      risk_true_a0 = first(true_a0),
+      risk_true_a1 = first(true_a1),
+      mean_rd_hat = mean(rd_hat),
+      bias = mean(rd_hat - rd_true),
+      bias_mcse = safe_mean_mcse(rd_hat - rd_true),
+      rmse = sqrt(mean((rd_hat - rd_true)^2)),
+      rmse_mcse = safe_mean_mcse((rd_hat - rd_true)^2) / (2 * rmse),
+      .groups = "drop"
+    )
+
+  # Paired against the reference on absolute error, as for RPS: negative
+  # favors the method.
+  rd_paired <- NULL
+  if (have_reference) rd_paired <-
+    rd_long %>%
+    mutate(abs_err = abs(rd_hat - rd_true)) %>%
+    group_by(scenario, n, data_seed, category) %>%
+    filter(any(method == reference_method)) %>%
+    mutate(abs_err_ref = abs_err[method == reference_method]) %>%
+    ungroup() %>%
+    filter(method != reference_method) %>%
+    group_by(scenario, n, method, category) %>%
+    summarize(
+      n_paired = n(),
+      mean_abs_err_diff = mean(abs_err - abs_err_ref),
+      abs_err_diff_mcse = safe_mean_mcse(abs_err - abs_err_ref),
+      .groups = "drop"
+    )
+
+  saveRDS(rd, "summaries/risk_difference_results.rds")
+  write.csv(rd, "summaries/risk_difference_results.csv", row.names = FALSE)
+  if (!is.null(rd_paired)) {
+    saveRDS(rd_paired, "summaries/risk_difference_paired.rds")
+    write.csv(rd_paired, "summaries/risk_difference_paired.csv", row.names = FALSE)
+  }
+} else {
+  message("No risk_hat_* columns in the score files (run predates marginal risks); ",
+          "skipping the risk-difference summary.")
+}
+
+
+## -----------------------------
 cat("\n--- marginal ---\n")
 print(summ)
 
@@ -587,6 +686,11 @@ print(decomp)
 if (!is.null(paired)) {
   cat("\n--- paired vs '", reference_method, "' (negative favors the method) ---\n", sep = "")
   print(paired)
+}
+
+if (!is.null(rd)) {
+  cat("\n--- risk difference, top category (bias and RMSE of Delta_5 = r_5(1) - r_5(0)) ---\n")
+  print(rd %>% filter(category == max(category)))
 }
 
 if (exists("bdry")) {

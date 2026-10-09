@@ -91,7 +91,33 @@ prob_kl <- function(p_hat, p_true, wt = NULL) {
   sum(.eval_wt(wt, nrow(r)) * rowSums(r))
 }
 
-score_method <- function(fit, p_true, alpha = 0.05, wt = NULL) {
+# MARGINAL RISKS BY ARM. For a probability matrix `p` on the evaluation rows,
+# the marginal probability of each category in each arm,
+#
+#     r_k(a) = E_W[ p_k(a, W) ] = sum_{rows with A = a} wt_i p_ik / sum_{rows with A = a} wt_i,
+#
+# as a named vector risk_a0_k0, ..., risk_a1_k5 (arm first, then category
+# label). Treatment effects on the probability scale -- the risk difference
+# r_k(1) - r_k(0) for the top category is the mortality effect of the ECMO
+# example -- are formed from these in process_main_results.R. They are the
+# one scale on which every model class is comparable: a PO shift, a CPPO
+# departure and a TsCO stage-2 effect all live on different logit scales.
+# Stored for the fit AND for the truth so that a score file is
+# self-describing. `arm` is the A column of the evaluation set.
+marginal_risks <- function(p, wt, arm) {
+  p <- as.matrix(p)
+  wt <- .eval_wt(wt, nrow(p))
+  out <- c()
+  for (a in c(0, 1)) {
+    i <- arm == a
+    r <- colSums(wt[i] * p[i, , drop = FALSE]) / sum(wt[i])
+    names(r) <- paste0("a", a, "_k", colnames(p))
+    out <- c(out, r)
+  }
+  out
+}
+
+score_method <- function(fit, p_true, alpha = 0.05, wt = NULL, arm = NULL) {
 
   # Three distinct things can go wrong, and conflating them biases the
   # summaries: a model that fits and tests cleanly but fails to predict must
@@ -115,7 +141,7 @@ score_method <- function(fit, p_true, alpha = 0.05, wt = NULL) {
   test_ok_alt <- is.finite(p_value_alt)
   test_alt <- if (is.null(fit$test_alt)) NA_character_ else as.character(fit$test_alt)
 
-  tibble(
+  out <- tibble(
     fit_ok = fit_ok,
     test_ok = test_ok,
     pred_ok = pred_ok,
@@ -167,6 +193,18 @@ score_method <- function(fit, p_true, alpha = 0.05, wt = NULL) {
     score_cond_nuis = if (is.null(fit$score_cond_nuis)) NA_real_ else as.numeric(fit$score_cond_nuis),
     score_nuis_per_n = if (is.null(fit$score_nuis_per_n)) NA_real_ else as.numeric(fit$score_nuis_per_n)
   )
+
+  # Marginal risks by arm and category (see marginal_risks() above): 12
+  # columns risk_hat_* from the fit and 12 columns risk_true_* from the truth.
+  # NA when the fit did not predict or no arm indicator was supplied.
+  if (!is.null(arm)) {
+    r_true <- marginal_risks(p_true, wt, arm)
+    r_hat <- if (pred_ok) marginal_risks(fit$p_hat, wt, arm) else setNames(rep(NA_real_, length(r_true)), names(r_true))
+    out <- bind_cols(out,
+                     as_tibble(as.list(setNames(r_hat, paste0("risk_hat_", names(r_hat))))),
+                     as_tibble(as.list(setNames(r_true, paste0("risk_true_", names(r_true))))))
+  }
+  out
 }
 
 # Returned by a methods/*.R function when the model could not be fit at all.
