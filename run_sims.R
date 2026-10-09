@@ -35,7 +35,7 @@ library(glue)
 # Set my_computer = TRUE to step through a single array interactively. Set it
 # to FALSE for SLURM: array_id then comes from the job array, and results are
 # written to disk.
-my_computer = TRUE
+my_computer = FALSE
 array_id_if_my_computer = 1
 
 
