@@ -22,10 +22,10 @@
 # space there (see methods/cppo.R and verification/FINDINGS.md section 3).
 #
 # These columns exist so that an unconditional result can be EXPLAINED --
-# "CPPO's size is 0.069; the excess sits in the 11% of datasets with an empty
-# departure cell; the boundary reference distribution is the mechanism" -- and
-# reconstructing them afterwards from `data_seed` means re-drawing every
-# dataset. Recording them at run time costs one table() per replicate.
+# "CPPO's LRT is anticonservative; the excess sits in the datasets with an
+# empty departure cell; the boundary reference distribution is the mechanism"
+# -- and reconstructing them afterwards from `data_seed` means re-drawing
+# every dataset. Recording them at run time costs one table() per replicate.
 #
 # They are diagnostics, not strata. Reported size, power and regret are
 # unconditional: emptiness is a function of the outcome and, under `cppo_alt`,

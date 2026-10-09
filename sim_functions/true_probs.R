@@ -1,16 +1,14 @@
 # True category probabilities under each data-generating mechanism, plus the
 # small helpers used to build and validate them.
 #
-# DESIGN PRINCIPLE (2026-09-14)
-# ------------------------------
+# DESIGN PRINCIPLE
+# ----------------
 # Every DGM shares one BASELINE distribution: the category probabilities at
-# A = 0, W = 0. Previously each DGM carried its own invented intercepts
-# (PO used c(1.4, 0.5, -0.4, -1.3), CPPO used c(1.6, 0.7, -0.2, -1.4), and the
-# TsCO DGM was parameterized separately again), so a difference between two
-# scenarios confounded the structure of the treatment effect with a different
-# reference distribution. Now the intercepts of every DGM are DERIVED from a
-# single baseline vector, so scenarios differ only in how the treatment effect
-# propagates away from a common starting point.
+# A = 0, W = 0. The intercepts of every DGM are DERIVED from that single
+# baseline vector rather than specified separately per DGM, so scenarios
+# differ only in how the treatment effect propagates away from a common
+# starting point; a difference between two scenarios is never confounded with
+# a different reference distribution.
 #
 # The baseline is the manuscript's pediatric ECMO example: the six-level
 # standard-of-care distribution {0.27, 0.06, 0.06, 0.11, 0.03, 0.47} for levels

@@ -1,3 +1,23 @@
+# process_main_results.R -- aggregates the per-array score files written by
+# run_sims.R (out/job<id>_scores.csv) into the study's summary tables, all
+# saved under summaries/ as .rds and .csv:
+#
+#   all_scores            every replicate row, as read
+#   all_scores_decomposed the same rows joined to the approximation error
+#                         A(M) of their model class, with the regret split
+#                         into approximation and estimation parts
+#   summary_results       marginal operating characteristics by
+#                         (scenario, n, method): rejection rates, accuracy
+#   decomposition_results the regret decomposition by (scenario, n, method)
+#   paired_results        every method against `reference_method`, differenced
+#                         within replicate
+#   boundary_decomposition  CPPO's LRT split by whether its MLE was on the
+#                         boundary (diagnostic)
+#   score_diagnostics     conditioning diagnostics for CPPO's score test
+#   design_sparsity       empty-cell rates by (scenario, n)
+#
+# Requires summaries/A_approximation_error.rds from build_A_table.R.
+
 ## ----message = F, warning = F----
 library(dplyr)
 library(tidyr)
@@ -42,8 +62,8 @@ all_scores <-
   mutate(warnings = ifelse(is.na(warnings), "", warnings))
 
 ## -----------------------------
-# Record-level validation (review issue 9). Two kinds of check, treated
-# differently on purpose:
+# Record-level validation. Two kinds of check, treated differently on
+# purpose:
 #
 #   HARD STOP   things that corrupt every downstream number and can never be
 #               right: a (scenario, n, data_seed, method) appearing twice,
@@ -131,25 +151,26 @@ if (all(c("tsco_commit", "tsco_dirty") %in% names(all_scores))) {
 ## -----------------------------
 # The population approximation error A(M) of each model class under each DGM,
 # computed exactly in sim_functions/kl_projection.R. The simulation already
-# reports R_n -- `kl` and `rps` are excess risks relative to the oracle -- so
-# the estimation error is one join and one subtraction:
+# reports T_n -- `total_div` and `rps` are excess risks relative to the oracle
+# -- so the estimation error is one join and one subtraction:
 #
-#     en_kl                    = kl  - A_kl
-#     rps_estimation_residual  = rps - rps_at_kl_projection
+#     est_div                  = total_div - approx_div
+#     rps_estimation_residual  = rps       - rps_at_projection
 #
-# NAMES (tightened 2026-09-18 after review). `A_kl` IS the class's minimum KL
-# approximation regret, inf_theta KL(p, q_theta), computed exactly. The RPS
+# The names follow the manuscript's T_n = A + E_n (total = approximation +
+# estimation). `approx_div` IS the class's minimum KL approximation regret,
+# inf_theta KL(p, q_theta), computed exactly. The RPS
 # quantity is NOT the class's minimum RPS: it is RPS evaluated at the KL
-# projection theta*_KL, so it is called `rps_at_kl_projection`, and the
+# projection theta*_KL, so it is called `rps_at_projection`, and the
 # difference is an ESTIMATION RESIDUAL -- how far the MLE's RPS sits from its
 # own target -- not an RPS approximation/estimation split. It is evaluated at
 # theta*_KL rather than minimized because thetahat converges to theta*_KL; at
 # the RPS minimizer the residual would converge to a positive constant instead
 # of zero. It CAN be negative in finite samples and is not clipped.
 #
-# NON-NEGATIVITY OF en_kl IS EXACT, NOT ASYMPTOTIC. theta*_KL was found by
+# NON-NEGATIVITY OF est_div IS EXACT, NOT ASYMPTOTIC. theta*_KL was found by
 # minimizing KL on the SAME quadrature grid the replicates are scored on, and
-# every accepted fit is a member of the class, so kl >= A_kl holds for every
+# every accepted fit is a member of the class, so total_div >= approx_div holds for every
 # finite replicate. A negative value therefore means a bug -- projection not at
 # its optimum, a fit outside the class, or inconsistent grids -- and is a hard
 # stop below, not a footnote.
@@ -160,9 +181,21 @@ if (!file.exists(A_path)) {
        "before processing results.")
 }
 
-A_tab <- readRDS(A_path) %>%
-  as_tibble() %>%
-  select(scenario, method, A_kl, A_rps, A_brier)
+A_raw <- readRDS(A_path) %>% as_tibble()
+
+# The A table is built by build_A_table.R and stamped with the tsco build that
+# produced its TsCO projections; it must be the same build as the score files.
+if ("tsco_commit" %in% names(A_raw) && exists("prov")) {
+  a_commit <- unique(A_raw$tsco_commit)
+  if (length(a_commit) != 1L || !identical(a_commit, prov$tsco_commit)) {
+    warning(sprintf("A table was built with tsco commit %s; score files carry %s. Re-run build_A_table.R.",
+                    paste(a_commit, collapse = "|"), prov$tsco_commit), call. = FALSE)
+  }
+} else if (!"tsco_commit" %in% names(A_raw)) {
+  warning("A table carries no tsco provenance; rebuild it with build_A_table.R.", call. = FALSE)
+}
+
+A_tab <- A_raw %>% select(scenario, method, approx_div, rps_at_projection, brier_at_projection)
 
 missing_A <-
   all_scores %>%
@@ -177,19 +210,18 @@ if (nrow(missing_A) > 0L) {
 scored <-
   all_scores %>%
   left_join(A_tab, by = c("scenario", "method")) %>%
-  rename(rps_at_kl_projection = A_rps, brier_at_kl_projection = A_brier) %>%
   mutate(
-    en_kl = kl - A_kl,
-    rps_estimation_residual = rps - rps_at_kl_projection,
-    brier_estimation_residual = brier - brier_at_kl_projection
+    est_div = total_div - approx_div,
+    rps_estimation_residual = rps - rps_at_projection,
+    brier_estimation_residual = brier - brier_at_projection
   )
 
-en_kl_min <- suppressWarnings(min(scored$en_kl[scored$pred_ok & is.finite(scored$en_kl)]))
-if (is.finite(en_kl_min) && en_kl_min < -1e-10) {
-  print(scored %>% filter(pred_ok, en_kl < -1e-10) %>%
-          select(scenario, n, method, data_seed, kl, A_kl, en_kl))
-  stop(sprintf("en_kl < 0 (min %.3e): a fit scored below its class's exact KL minimum. ",
-               en_kl_min),
+est_div_min <- suppressWarnings(min(scored$est_div[scored$pred_ok & is.finite(scored$est_div)]))
+if (is.finite(est_div_min) && est_div_min < -1e-10) {
+  print(scored %>% filter(pred_ok, est_div < -1e-10) %>%
+          select(scenario, n, method, data_seed, total_div, approx_div, est_div))
+  stop(sprintf("est_div < 0 (min %.3e): a fit scored below its class's exact KL minimum. ",
+               est_div_min),
        "Check the projection, the fit's class membership, and the quadrature grids.")
 }
 
@@ -203,6 +235,30 @@ test_types <-
 if (any(test_types$n_types != 1L)) {
   print(test_types)
   stop("A method reports more than one primary test type; score files are from incompatible versions.")
+}
+
+# ZERO MASS <=> INFINITE KL (aux_functions/zero_mass.R). Each wrapper flags
+# the (arm, category) cells its class's MLE puts at exactly zero
+# and pushes p_hat to that limit, so an infinite KL must coincide with the flag
+# and vice versa. A finite KL with the flag set means a wrapper failed to apply
+# the limit; an infinite KL without it means a zero-mass mechanism the
+# structural rule does not know about (separation along W, say) -- either way
+# a stop, because frac_div_infinite would otherwise be a stopping-rule artifact.
+if ("zero_mass" %in% names(scored)) {
+  zm_chk <- scored %>% filter(pred_ok, !is.na(zero_mass)) %>%
+    mutate(div_inf = !is.finite(total_div)) %>%
+    filter(div_inf != zero_mass)
+  if (nrow(zm_chk) > 0L) {
+    print(zm_chk %>% count(method, zero_mass, div_inf))
+    stop("Infinite KL and the zero_mass flag disagree on ", nrow(zm_chk), " rows (see above).")
+  }
+  # The empirical backstop: a tiny fitted training-cell probability without a
+  # structural flag. Reported, not a stop -- it is the rare W-separation case.
+  backstop <- scored %>% filter(pred_ok, !is.na(min_train_prob), !zero_mass, min_train_prob < 1e-8)
+  if (nrow(backstop) > 0L) {
+    warning(sprintf("%d rows have min_train_prob < 1e-8 without a zero_mass flag (possible separation along W): %s",
+                    nrow(backstop), paste(unique(backstop$method), collapse = ", ")), call. = FALSE)
+  }
 }
 
 saveRDS(scored, "summaries/all_scores_decomposed.rds")
@@ -225,10 +281,10 @@ saveRDS(scored, "summaries/all_scores_decomposed.rds")
 # view.
 #
 # WHICH TEST. `test` names each method's PRIMARY test: the LRT for po, mr and
-# tsco_*, and -- decided 2026-09-18 -- the efficient Rao score test for cppo,
-# because cppo's LRT has its full-model MLE on the boundary in most sparse
-# draws and its chi-square_2 calibration is not justified there. That LRT is
-# cppo's SENSITIVITY analysis and appears in the `*_alt` columns with its own
+# tsco_*, and the efficient Rao score test for cppo, because cppo's LRT has
+# its full-model MLE on the boundary in most sparse draws and its chi-square_2
+# calibration is not justified there (see methods/cppo.R). That LRT is cppo's
+# SENSITIVITY analysis and appears in the `*_alt` columns with its own
 # three-way outcome. A table that compares p_reject across methods therefore
 # compares each method's defensible test; the `test` column says which.
 #
@@ -261,8 +317,13 @@ summ <-
     mean_brier = safe_mean(brier[pred_ok]),
     brier_mcse = safe_mean_mcse(brier[pred_ok]),
     mean_mae = safe_mean(mae[pred_ok]),
-    median_kl = if (any(pred_ok)) median(kl[pred_ok]) else NA_real_,
-    frac_kl_infinite = safe_mean(!is.finite(kl[pred_ok])),
+    median_total_div = if (any(pred_ok)) median(total_div[pred_ok]) else NA_real_,
+    frac_div_infinite = safe_mean(!is.finite(total_div[pred_ok])),
+    # The class's own MLE put zero mass on a cell with positive true
+    # probability -- equal to frac_div_infinite by construction (checked above).
+    # This is a finding about the class in a sparse design, not a failure.
+    zero_mass_rate = safe_mean(zero_mass[pred_ok]),
+    min_train_prob_min = if (any(pred_ok & is.finite(min_train_prob))) min(min_train_prob[pred_ok], na.rm = TRUE) else NA_real_,
     .groups = "drop"
   )
 
@@ -278,11 +339,10 @@ write.csv(summ, "summaries/summary_results.csv", row.names = FALSE)
 
 
 ## -----------------------------
-# The regret decomposition: R_n = A + E_n, with A the exact approximation
+# The regret decomposition: T_n = A + E_n, with A the exact approximation
 # regret and E_n the finite-sample estimation regret.
 #
-# n * E_n^KL AS AN EFFECTIVE-DIMENSION DIAGNOSTIC -- with three caveats that
-# the review (2026-09-18) made precise:
+# n * E_n^KL AS AN EFFECTIVE-DIMENSION DIAGNOSTIC -- with three caveats:
 #
 #   (i)  Under regularity (interior pseudo-true parameter, asymptotic
 #        normality), n*E_n -> (1/2) Z' H Z with Z ~ N(0, H^-1 J H^-1): a
@@ -300,28 +360,32 @@ write.csv(summ, "summaries/summary_results.csv", row.names = FALSE)
 #        `cppo_alt` at n = 200 (boundary rate ~0.6) is such a cell: n*E_n is
 #        reported but is not an effective dimension there.
 #
-# MEAN VERSUS MEDIAN. A single separated fit makes `kl` infinite, and if that
+# MEAN VERSUS MEDIAN. A single separated fit makes `total_div` infinite, and if that
 # event has positive probability then E[E_n^KL] IS infinite -- so the
 # finite-only mean below is a conditional diagnostic, not an estimate of
-# E[E_n]. It is reported with `frac_kl_infinite` beside it and must not carry
-# an effective-dimension claim unless that fraction is zero. The median is the
-# robust summary and is always defined.
+# E[E_n]. It is reported with `frac_div_infinite` beside it and must not carry
+# an effective-dimension claim unless that fraction is zero. The median is
+# always defined but is ITSELF infinite when frac_div_infinite > 0.5 -- which
+# happens for mr and cppo under `cppo_alt` at n = 200, where the departure
+# cell is empty in ~64% of draws and both classes zero it (see
+# aux_functions/zero_mass.R). That is a property of those classes in a sparse
+# design and one of the reasons RPS carries the headline comparison.
 decomp <-
   scored %>%
   filter(pred_ok) %>%
   group_by(scenario, n, method) %>%
   summarize(
     n_rep = n(),
-    A_kl = first(A_kl),
-    median_en_kl = median(en_kl),
-    n_median_en_kl = first(n) * median(en_kl),
-    frac_kl_infinite = mean(!is.finite(en_kl)),
-    n_kl_finite = sum(is.finite(en_kl)),
-    mean_en_kl_finite = safe_mean(en_kl[is.finite(en_kl)]),
-    en_kl_mcse = safe_mean_mcse(en_kl[is.finite(en_kl)]),
-    n_mean_en_kl_finite = first(n) * mean_en_kl_finite,
+    approx_div = first(approx_div),
+    median_est_div = median(est_div),
+    n_median_est_div = first(n) * median(est_div),
+    frac_div_infinite = mean(!is.finite(est_div)),
+    n_div_finite = sum(is.finite(est_div)),
+    mean_est_div_finite = safe_mean(est_div[is.finite(est_div)]),
+    est_div_mcse = safe_mean_mcse(est_div[is.finite(est_div)]),
+    n_mean_est_div_finite = first(n) * mean_est_div_finite,
     mean_rps = mean(rps),
-    rps_at_kl_projection = first(rps_at_kl_projection),
+    rps_at_projection = first(rps_at_projection),
     mean_rps_estimation_residual = mean(rps_estimation_residual),
     rps_estimation_residual_mcse = safe_mean_mcse(rps_estimation_residual),
     # The additive components are reported; no "share", because the residual
@@ -360,7 +424,7 @@ if (have_reference) paired <-
   scored %>%
   filter(pred_ok) %>%
   select(scenario, n, data_seed, method, rps, brier,
-         A_rps = rps_at_kl_projection, A_brier = brier_at_kl_projection) %>%
+         A_rps = rps_at_projection, A_brier = brier_at_projection) %>%
   pivot_longer(
     c(rps, brier, A_rps, A_brier),
     names_to = c("quantity", "metric"),
@@ -399,10 +463,10 @@ if (!is.null(paired)) {
 
 
 ## -----------------------------
-# Boundary decomposition of CPPO's LRT (policy P3, settled 2026-09-18). The
-# boundary is a property of the FULL-model MLE, so it concerns the LRT -- now
-# cppo's alternative test in the `*_alt` columns -- and not the primary score
-# test, which never computes that MLE. `p_reject_alt` above is unconditional:
+# Boundary decomposition of CPPO's LRT. The boundary is a property of the
+# FULL-model MLE, so it concerns the LRT -- cppo's alternative test in the
+# `*_alt` columns -- and not the primary score test, which never computes
+# that MLE. `p_reject_alt` above is unconditional:
 # the LRT with chi-square_2 calibration applied to every replicate, boundary or
 # not. This table is the diagnostic decomposition underneath it:
 #
@@ -457,8 +521,8 @@ if ("boundary" %in% names(scored)) {
 
 
 ## -----------------------------
-# Score-test diagnostics (review, 2026-09-18). The score test is CPPO's primary
-# result, and Peterson and Harrell (1990, Section 7) warn that score tests
+# Score-test diagnostics. The score test is CPPO's primary result, and
+# Peterson and Harrell (1990, Section 7) warn that score tests
 # misbehave with sparse cells and near-singular information. These columns say
 # whether that happened: availability, the efficient information's smallest
 # eigenvalue and condition number, the nuisance block's condition number, and
@@ -517,7 +581,7 @@ write.csv(design, "summaries/design_sparsity.csv", row.names = FALSE)
 cat("\n--- marginal ---\n")
 print(summ)
 
-cat("\n--- regret decomposition (A_kl exact; rps_at_kl_projection is NOT min-RPS) ---\n")
+cat("\n--- regret decomposition (approx_div exact; rps_at_projection is NOT min-RPS) ---\n")
 print(decomp)
 
 if (!is.null(paired)) {

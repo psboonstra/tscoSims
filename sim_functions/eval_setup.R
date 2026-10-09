@@ -24,24 +24,25 @@
 # only thing left to integrate is X, and X = (A, W) with A binary and W a
 # univariate standard normal. That is a two-point sum times a one-dimensional
 # Gaussian integral, which Gauss-Hermite handles to machine precision:
-# R_n on the grid is converged to nine significant figures at ten nodes, for
+# T_n on the grid is converged to nine significant figures at ten nodes, for
 # PO, TsCO and CPPO fits alike.
 #
 # Monte Carlo over a random test set estimates the same expectation with error
-# O(1/sqrt(n_test)). At n_test = 20,000 that error is about 1.5% of A_kl and
-# 3.1% of A_rps, which is the same order as the effects the regret
-# decomposition is trying to resolve. Worse, `test_seed` was a single fixed
-# value, so every array and every replicate shared ONE test set: the covariate
-# sampling error was a common shift on every number in the study rather than
-# noise that averages away over replicates. No number of replicates removes it.
+# O(1/sqrt(n_test)). At n_test = 20,000 that error is about 1.5% of approx_div and
+# 3.1% of rps_at_projection, which is the same order as the effects the regret
+# decomposition is trying to resolve. Worse, because the test set is drawn
+# once from a fixed `test_seed`, every array and every replicate would share
+# ONE test set: its covariate sampling error would be a common shift on every
+# number in the study rather than noise that averages away over replicates,
+# and no number of replicates would remove it.
 #
-# Using the grid also makes R_n and A(M) share an integration rule, so the
-# subtraction R_n - A is exact rather than approximately compatible. And it is
+# Using the grid also makes T_n and A(M) share an integration rule, so the
+# subtraction T_n - A is exact rather than approximately compatible. And it is
 # ~8x faster per replicate (80 rows against 20,000), which matters across a
 # 6 x 3 x 5 design.
 #
-# `eval_by = "mc"` keeps the old behavior, for checking the two against each
-# other. It is not the route to report.
+# `eval_by = "mc"` is kept for checking the two routes against each other. It
+# is not the route to report.
 #
 # Nothing here touches the hypothesis test: stat, df, p_value and reject come
 # from the training data alone.

@@ -14,8 +14,8 @@ vglm_loglik <- function(fit) {
 # rank-deficient design -- the regime this study is about -- the coefficient
 # vector can be longer than the number of estimable parameters, and
 # `length(coef())` then overstates the df of any LRT built on it. The tsco
-# package made the same switch to `fit@rank` for the same reason. Falls back to
-# the count of finite coefficients if the slot is unusable.
+# package uses `fit@rank` for the same reason. Falls back to the count of
+# finite coefficients if the slot is unusable.
 vglm_df <- function(fit) {
   r <- tryCatch(methods::slot(fit, "rank"), error = function(e) NA_real_)
   if (length(r) == 1L && is.finite(r) && r >= 0) {

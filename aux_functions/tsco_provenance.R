@@ -2,11 +2,10 @@
 #
 # WHY THIS EXISTS
 # ---------------
-# The study's results depend on a package under active development, and
-# `packageVersion("tsco")` returns 0.0.0.9000 both before and after the
-# 2026-09-17 unobserved-level fix. A version string alone therefore cannot
-# answer "which tsco produced this run", which is the one question a results
-# file has to be able to answer six months later.
+# The study's results depend on a package under active development, whose
+# version string does not change between commits. A version string alone
+# therefore cannot answer "which tsco produced this run", which is the one
+# question a results file has to be able to answer six months later.
 #
 # The git commit can answer it, but an installed R package does not carry one:
 # after a local `R CMD INSTALL`, `packageDescription("tsco")` has no Remote*
@@ -69,9 +68,8 @@ tsco_provenance <- function(pkg = "tsco") {
 #' @param pkg_dir Path to the package source (a git working tree).
 #' @param lib Library to install into; NULL for the default.
 #' @param r_version_floor Optionally rewrite `Depends: R (>= x)` to this
-#'   version in the staged copy. The cloud container runs R 4.3.3 against tsco's
-#'   declared 4.4.0 floor, and relaxing it in a throwaway copy is how that is
-#'   handled without touching the repository.
+#'   version in the staged copy, to install on a machine whose R is older than
+#'   the package declares without touching the repository.
 #' @param ... Passed to `R CMD INSTALL` as extra arguments.
 #'
 #' Returns the git state that was stamped, invisibly. The installed version is

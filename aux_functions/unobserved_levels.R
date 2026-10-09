@@ -1,16 +1,17 @@
 # Shared policy for a declared outcome level with no observations.
 #
-# One policy for all four methods: fit over the observed support, tag the
-# replicate naming the level, keep it in the denominator, and let the recorded
-# `df` say which hypothesis was actually tested.
+# A level that is declared in `levels_y` but absent from a simulated dataset
+# is handled the same way by every method: fit over the observed support,
+# carry the absent level at zero mass (aux_functions/align_prob.R), keep the
+# replicate in the denominator, tag it with a message naming the level, and
+# let the recorded `df` say which hypothesis was actually tested.
 #
-# Without this the three methods failed three different ways on the same
-# dataset: `mr` silently dropped from df 5 to df 4 and reported a clean test of
-# a different null, `tsco_popo` returned fit_ok = FALSE with zero warnings so
-# the replicate left the denominator unannounced, and only `cppo` tagged it.
-# Since the 2026-09-17 tsco fix the package itself warns and fits over the
-# observed levels, so `tsco_*` now behaves like the others; the tag below
-# normalizes the wording so all four are greppable the same way.
+# The tag matters because the backends react differently on their own: VGAM
+# silently drops the level, so `mr` would otherwise report a clean test with
+# one fewer degree of freedom -- a test of a different null; tsco warns and
+# fits over the observed levels; the direct CPPO fitter keeps all K levels and
+# treats the empty one as a boundary case. The common tag format below makes
+# all of these greppable the same way in the `warnings` column.
 
 #' Declared outcome levels with no observations in `dat`.
 unobserved_levels <- function(dat, levels_y) {

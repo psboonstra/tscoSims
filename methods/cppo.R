@@ -10,8 +10,24 @@
 # uses, so that `cppo_alt` is a scenario where this method is correctly
 # specified.
 #
-# VALIDITY OF THE FIT (added 2026-09-15)
-# --------------------------------------
+# WHAT fxn_cppo RETURNS
+# ---------------------
+# Two tests of the A effect, and predicted probabilities:
+#
+#   PRIMARY (stat / df / p_value, test = "score")
+#       the efficient Rao score test of H0: b1 = b2 = 0, evaluated at the
+#       reduced fit (PO in W alone). See the score-test section below.
+#   SENSITIVITY (stat_alt / df_alt / p_value_alt, test_alt = "lrt")
+#       the 2-df likelihood-ratio test of the same hypothesis, comparing the
+#       constrained-ML CPPO fit with the reduced fit and referred to
+#       chi-square_2.
+#   p_hat
+#       predicted category probabilities from the full CPPO fit, pushed to
+#       the exact zero-mass limit where the class's MLE demands it
+#       (aux_functions/zero_mass.R).
+#
+# VALIDITY OF THE FIT
+# -------------------
 # A CPPO fit is only meaningful inside the CPPO parameter space, i.e. where the
 # fitted cumulative probabilities stay ordered for every row. With the
 # departure at the last cutpoint that is a single inequality for the exposed
@@ -24,53 +40,53 @@
 # because the likelihood goes UP as the fit leaves the space -- assigning
 # negative mass to an unoccupied cell frees mass for the occupied ones.
 #
-# This is not hypothetical. The cell that matters here is the second-highest
+# This matters in practice. The cell that governs it is the second-highest
 # category, which has baseline probability 0.03 and is empty in the exposed arm
-# in about 6% of n = 200 datasets. An unconstrained fitter in the Python
-# verification harness ran gamma to -7000 on those datasets and reported an LRT
-# of ~110 against a null exposure; the constrained answer is ~4. That doubled
-# the apparent type I error (0.107 vs 0.063). See verification/FINDINGS.md.
+# in about 6% of n = 200 null datasets. On such a dataset an unconstrained
+# fitter runs gamma to -infinity and reports an LRT in the hundreds against a
+# null exposure, where the constrained answer is a few units; left unchecked
+# that roughly doubles the apparent type I error (see verification/
+# FINDINGS.md).
 #
-# So `fxn_cppo` now (1) fits with VGAM as before, (2) checks the fitted
-# probabilities on the training data for validity and the fit for convergence,
-# and (3) if either fails, refits BOTH models by direct maximum likelihood with
-# the parameter space enforced as box constraints on the cutpoint spacings and
-# on the exposed-arm slack (see the direct-fitter section below). A tag is
-# appended to `warnings` whenever this happens.
+# So `fxn_cppo` (1) fits with VGAM, (2) checks the fitted probabilities on the
+# training data for validity and the fit for convergence, and (3) if either
+# fails, refits BOTH models by direct maximum likelihood with the parameter
+# space enforced as box constraints on the cutpoint spacings and on the
+# exposed-arm slack (see the direct-fitter section below). A tag is appended
+# to `warnings` whenever this happens. `engine = "direct"` skips VGAM and
+# always uses the constrained fit.
 #
-# `engine = "direct"` skips VGAM and always uses the constrained fit.
-#
-# EVALUATION POLICY FOR THE BOUNDARY (settled 2026-09-18)
-# -------------------------------------------------------
+# EVALUATION POLICY FOR THE BOUNDARY
+# ----------------------------------
 # A fit whose constrained MLE sits ON the boundary -- an empty departure cell
 # in the exposed arm, or an empty outcome level -- is a valid fit with valid
 # predictions. What is not justified there is the chi-square_2 reference for
-# the LRT.
+# the LRT. In this design the boundary is common: about two thirds of
+# `cppo_alt` draws at n = 200 have an empty exposed-arm departure cell.
 #
-# The procedure evaluated here is, precisely: CONSTRAINED-ML CPPO WITH THE
-# 2-DF LIKELIHOOD-RATIO TEST OF b1 = b2 = 0 AND chi-square_2 CALIBRATION. It is
-# a defined comparator, not "CPPO as practiced". Peterson and Harrell (1990,
-# Section 3.2) test the association of a constrained variable with the response
-# by a TWO-DF WALD TEST of beta = 0, gamma = 0 -- the test most exposed to a
+# That is why the score test is the primary result. It is evaluated at the
+# reduced fit, which is always interior, so it does not inherit the boundary
+# problem. The LRT is retained as the sensitivity analysis: the harness records
+# the boundary event in `boundary` and the distance to it in `slack_min`, and
+# returns the chi-square_2 p-value regardless, so the LRT's rejection rate is
+# the unconditional operating characteristic of a defined procedure --
+# CONSTRAINED-ML CPPO WITH THE 2-DF LRT OF b1 = b2 = 0 AND chi-square_2
+# CALIBRATION -- with the boundary rate and the rejection rate among interior
+# fits reported alongside (process_main_results.R). Boundary replicates are
+# never dropped: the event is a function of the outcome and, under `cppo_alt`,
+# of the very effect under test, so conditioning on it would bias the
+# comparison.
+#
+# Neither test is "CPPO as practiced". Peterson and Harrell (1990, Section
+# 3.2) test the association of a constrained variable with the response by a
+# TWO-DF WALD TEST of beta = 0, gamma = 0 -- the test most exposed to a
 # boundary MLE, since it needs the information matrix there. Their Section 3.1
 # score tests are for the proportional-odds hypothesis (gamma = 0), not for
-# association. Standard VGAM usage does not enforce the parameter space, and the
-# constrained fitter below is this study's own. (Their "constrained" is the
-# linear constraint on the PPO deviation that defines CPPO; the inequality
-# constraint on the parameter space is a separate thing and the manuscript must
-# not conflate the two.)
-#
-# CPPO'S PRIMARY INFERENTIAL RESULT IS THE RAO SCORE TEST (decided
-# 2026-09-18; see the score-test section below). It is evaluated at the
-# reduced fit, which is always interior, so it does not inherit the boundary
-# problem. The LRT above is retained as the SENSITIVITY analysis in the `*_alt`
-# slots: the harness records the boundary event in `boundary` and the distance
-# to it in `slack_min`, and returns the chi-square_2 p-value regardless, so the
-# LRT's rejection rate is the unconditional operating characteristic of that
-# defined procedure, with the boundary rate and the rejection rate among
-# interior fits reported alongside. Boundary replicates are never dropped: the
-# event is a function of the outcome and, under `cppo_alt`, of the very effect
-# under test, so conditioning on it would bias the comparison.
+# association. Standard VGAM usage does not enforce the parameter space, and
+# the constrained fitter below is this study's own. (Their "constrained" is
+# the linear constraint on the PPO deviation that defines CPPO; the inequality
+# constraint on the parameter space is a separate thing and the manuscript
+# must not conflate the two.)
 #
 # A fit that did NOT converge is a different matter: it is a failure of the
 # fitter, not a property of the model, and is returned as fit_ok = FALSE.
@@ -100,16 +116,16 @@ cppo_constraints <- function(levels_y, G = cppo_G(levels_y), with_A = TRUE) {
 ## ---------------------------------------------------------------------------
 ## Distance to the boundary of the CPPO parameter space
 ##
-## Two separate questions get two separate functions, because conflating them
-## is what hid the unexposed-arm face for as long as it was hidden:
+## Two separate questions get two separate functions:
 ##
 ##   cppo_vglm_slack()  how far the fit is from the boundary. A property of the
-##                      model, measured on the log-odds scale.
+##                      model, measured on the log-odds scale, with one value
+##                      per arm because each arm has its own face.
 ##   cppo_vglm_valid()  whether VGAM returned something numerically usable.
 ##
 ## A fit can sit exactly ON the boundary and still be perfectly valid
 ## numerically -- that is the common case -- so the second question does not
-## answer the first.
+## answer the first, and conflating them would hide the boundary.
 ## ---------------------------------------------------------------------------
 
 # Slack in the ordering constraints, from the linear predictors at W = 0.
@@ -201,8 +217,8 @@ cppo_vglm_valid <- function(fit, tol = 1e-10) {
 ## probabilities are used downstream, both of which are invariant to the
 ## choice of scale, so this need not match VGAM's coefficient convention.
 ##
-## PARAMETERIZATION (rewritten 2026-09-18, after external review)
-## ---------------------------------------------------------------
+## PARAMETERIZATION
+## ----------------
 ## The admissible region is a set of non-negativity constraints:
 ##
 ##     s_j = alpha_{j-1} - alpha_j  >= 0     j = 2..M     cutpoint spacings
@@ -212,19 +228,15 @@ cppo_vglm_valid <- function(fit, tol = 1e-10) {
 ## cumulative probabilities may not cross. With G the last-cutpoint indicator
 ## it is the only inequality gamma introduces.)
 ##
-## The previous version wrote s_j = exp(d_j) and u = exp(t), which keeps every
-## finite parameter admissible but makes the BOUNDARY unattainable: an empty
-## outcome category has its MLE at s_j = 0 exactly, and exp() can only approach
-## that. The supremum then has no finite optimizer, BFGS "converges" wherever
-## the objective goes numerically flat at a very negative d_j, and the reported
-## optimum, likelihood and LRT depend on stopping tolerances. That is precisely
-## the regime the direct fitter exists for, so it was unreliable exactly where
-## it was used.
-##
-## Now the raw s_j and u are the parameters, with lower bounds of zero handled
-## by L-BFGS-B. The boundary is attainable; "on the boundary" means "a bound is
-## active", read off exactly rather than through a threshold; and a
-## convergence code refers to a point that exists.
+## The raw s_j and u are the parameters, with lower bounds of zero handled by
+## L-BFGS-B. This is chosen over a log transform (s_j = exp(d_j)) because the
+## boundary must be ATTAINABLE: an empty outcome category has its MLE at
+## s_j = 0 exactly, which exp() can only approach, so under a log transform
+## the supremum has no finite optimizer and the reported optimum, likelihood
+## and LRT would depend on stopping tolerances -- precisely in the sparse
+## regime this fitter exists for. With box constraints "on the boundary" means
+## "a bound is active", read off exactly rather than through a threshold, and
+## a convergence code refers to a point that exists.
 ##
 ## Layout of the parameter vector v, shared by both models:
 ##
@@ -233,8 +245,8 @@ cppo_vglm_valid <- function(fit, tol = 1e-10) {
 ##     v[M+1 .. M+p]     beta                         free
 ##     v[M+p+1]          u                            >= 0    (full model only)
 ##
-## CONVERGENCE (issue 5 of the review)
-## -----------------------------------
+## CONVERGENCE
+## -----------
 ## optim's convergence flag is necessary, not sufficient. Each fit is also
 ## checked against the Karush-Kuhn-Tucker conditions at the returned point:
 ## the gradient of the negative log-likelihood must vanish in every free
@@ -512,12 +524,12 @@ cppo_direct_fit <- function(X, Yidx, a_col, G, K, red = NULL) {
 }
 
 ## ---------------------------------------------------------------------------
-## Rao score test of H0: b1 = b2 = 0 (added 2026-09-18)
+## Rao score test of H0: b1 = b2 = 0 -- CPPO's primary test
 ##
 ## WHY IT IS HERE. The LRT above compares the constrained full-model MLE with
 ## the reduced-model MLE, and in a sparse cell the full-model MLE sits on the
-## boundary of the CPPO parameter space (64% of cppo_alt draws at n = 200),
-## where the chi-square_2 reference is not justified. The score test never
+## boundary of the CPPO parameter space (about two thirds of cppo_alt draws at
+## n = 200), where the chi-square_2 reference is not justified. The score test never
 ## computes the full-model MLE. It is evaluated at the REDUCED fit -- PO in W,
 ## which has no A parameters, is always interior, and is regular -- so its
 ## chi-square_2 null law needs nothing about the alternative's parameter space.
@@ -549,22 +561,23 @@ cppo_direct_fit <- function(X, Yidx, a_col, G, K, red = NULL) {
 ##
 ## EXPECTED (FISHER) INFORMATION, as in the classical Rao score statistic,
 ##     I = sum_i sum_k p_ik  g_ik g_ik'.
-## The observed-information version was numerically unstable in sparse cells
-## and is retained only as a diagnostic (`info = "observed"`). The mechanism,
-## for the record: the b2 score for an exposed row is +(1 - q_M) if Y is the
-## top category and -q_M(1 - q_M)/p_4 if Y is the departure category (p_4 ~
-## 0.03), zero otherwise, and these cancel in expectation. When the exposed
-## departure cell is empty -- 11% of null draws at n = 200 -- the score keeps
-## its many small positive terms and loses its few large negative ones, and the
-## observed Hessian loses the 1/p_4 term with them; the statistic came out near
-## 100 on every such draw. The expected information retains that term whether
-## or not the cell was observed. None of this makes the expected-information
-## statistic well calibrated BY ARGUMENT: the score is a sum of a common small
-## term and a rare large one and is therefore skewed at n = 200, and Peterson
-## and Harrell (1990, Section 7) report erroneous score-test behavior with
-## empty or sparse cells and near-singular information. The type I error
-## simulation is what establishes calibration in this design (0.050, SE 0.011,
-## at n = 200 under the null; KS p = 0.24 against chi-square_2).
+## The observed-information version (`info = "observed"`, kept only as a
+## diagnostic for the verification scripts) is numerically unstable in sparse
+## cells. The mechanism: the b2 score for an exposed row is +(1 - q_M) if Y is
+## the top category and -q_M(1 - q_M)/p_4 if Y is the departure category (p_4
+## ~ 0.03), zero otherwise, and these cancel in expectation. When the exposed
+## departure cell is empty -- about one null draw in ten at n = 200 -- the
+## score keeps its many small positive terms and loses its few large negative
+## ones, and the observed Hessian loses the 1/p_4 term with them, so the
+## observed-information statistic is enormous on every such draw. The expected
+## information retains that term whether or not the cell was observed. None of
+## this makes the expected-information statistic well calibrated BY ARGUMENT:
+## the score is a sum of a common small term and a rare large one and is
+## therefore skewed at n = 200, and Peterson and Harrell (1990, Section 7)
+## report erroneous score-test behavior with empty or sparse cells and
+## near-singular information. Calibration in this design is established by
+## the null simulation, not by argument; verification/r_cppo_score_check.R is
+## the dedicated check.
 ##
 ## THE EFFICIENT SCORE FORM. With theta = (lambda, psi), lambda the nuisance
 ## (cutpoints, beta_W) and psi = (b1, b2), the statistic is
@@ -579,7 +592,8 @@ cppo_direct_fit <- function(X, Yidx, a_col, G, K, red = NULL) {
 ## REGULARITY OF THE NULL FIT. If a level is unobserved in BOTH arms the
 ## reduced fit itself is on the boundary (a spacing at zero) and the score is
 ## not zero in the nuisance directions; the test's premise fails and it is
-## returned as NA with a tag (0.3% of null draws, 4% of cppo_alt at n = 200).
+## returned as NA with a tag. This is rare (well under 1% of null draws, a few
+## percent of cppo_alt draws at n = 200) and is counted in `p_no_test`.
 ## ---------------------------------------------------------------------------
 
 # Per-row gradient of the NEGATIVE log-likelihood in the natural
@@ -752,9 +766,10 @@ fxn_cppo <- function(dat, test_dat, levels_y,
     use_direct <- TRUE
   }
 
-  # The score test is computed on every path from a direct reduced fit, which
-  # is cheap (~10 ms) and identical to the reduced model the LRT uses on the
-  # direct path. It is returned alongside the LRT, never in place of it.
+  # The score test is computed first, on every path, from a direct reduced fit
+  # -- cheap (~10 ms) and identical to the reduced model the LRT uses on the
+  # direct path. It depends only on that reduced fit, so it survives any
+  # failure of the full model below.
   Yidx_all <- match(as.character(dat$Y), levels_y)
   X_all <- cbind(A = dat$A, W = dat$W)
   score <- NULL
@@ -777,22 +792,20 @@ fxn_cppo <- function(dat, test_dat, levels_y,
       }
     }
   }
-  # THE SCORE TEST IS CPPO'S PRIMARY INFERENTIAL RESULT (decided 2026-09-18).
-  # It occupies the generic `stat / df / p_value` slots that every method's
-  # primary test uses, labeled `test = "score"`; the constrained-ML LRT with
-  # chi-square_2 calibration is the SENSITIVITY analysis and travels in the
-  # `*_alt` slots, labeled `test_alt = "lrt"`. The score test depends only on
-  # the reduced fit, so it is computed here, before any attempt at the full
-  # model, and is carried into EVERY return path below -- including the
-  # failures of the full fit, whose success it does not require.
+  # The score test is CPPO's PRIMARY result. It occupies the generic
+  # `stat / df / p_value` slots that every method's primary test uses, labeled
+  # `test = "score"`; the constrained-ML LRT with chi-square_2 calibration is
+  # the SENSITIVITY analysis and travels in the `*_alt` slots, labeled
+  # `test_alt = "lrt"`. These fields are carried into EVERY return path below,
+  # including the failures of the full fit.
   score_fields <- list(
     test = "score",
     stat = if (is.null(score)) NA_real_ else score$stat,
     df = if (is.null(score)) NA_real_ else 2,
     p_value = if (is.null(score)) NA_real_ else score$p,
-    # Per-replicate diagnostics for the score test (review, 2026-09-18):
-    # a finite statistic from a nearly singular efficient information matrix is
-    # exactly the sparse-data failure to watch for.
+    # Per-replicate diagnostics for the score test: a finite statistic from a
+    # nearly singular efficient information matrix is exactly the sparse-data
+    # failure to watch for.
     score_min_eig_eff = if (is.null(score)) NA_real_ else score$min_eig_eff,
     score_cond_eff = if (is.null(score)) NA_real_ else score$cond_eff,
     score_cond_nuis = if (is.null(score)) NA_real_ else score$cond_nuis,
@@ -856,13 +869,46 @@ fxn_cppo <- function(dat, test_dat, levels_y,
     if (vgam_ok) {
       tst <- vglm_lrt(fit_full$fit, fit_red$fit)
 
-      p_hat <- tryCatch(
-        align_prob(
-          VGAM::predictvglm(fit_full$fit, newdata = test_dat, type = "response"),
-          levels_y
-        ),
-        error = function(e) NA
-      )
+      # PREDICTION AT THE BOUNDARY. VGAM stops with slack ~1e-7 on an active
+      # face; the constrained MLE has slack exactly 0 and assigns the departure
+      # cell exactly zero probability. The two predictions agree in RPS to
+      # ~1e-13 but differ in KL as 0.04 versus Inf -- an artifact of which
+      # engine ran. So when VGAM's fit is at the boundary the prediction is
+      # taken from the direct fitter, which reaches the limit exactly. The LRT
+      # and everything else stay with VGAM (they agree to 1e-5 anyway).
+      pred_engine <- "vgam"
+      p_hat <- NA
+      if (isTRUE(boundary) && last_cutpoint_G) {
+        p_hat <- tryCatch({
+          Yidx_b <- match(as.character(dat$Y), levels_y)
+          X_b <- cbind(A = dat$A, W = dat$W)
+          red_b <- po_direct_fit(X_b[, "W", drop = FALSE], Yidx_b, K = K)
+          full_b <- cppo_direct_fit(X_b, Yidx_b, a_col = 1L, G = G, K = K, red = red_b)
+          if (!full_b$converged) stop("direct refit for prediction did not converge")
+          pr <- cppo_direct_predict(full_b, cbind(A = test_dat$A, W = test_dat$W), a_col = 1L, G = G)
+          colnames(pr) <- levels_y
+          pred_engine <- "direct"
+          align_prob(pr, levels_y)
+        }, error = function(e) NA)
+      }
+      if (!is.matrix(p_hat)) {
+        p_hat <- tryCatch(
+          align_prob(
+            VGAM::predictvglm(fit_full$fit, newdata = test_dat, type = "response"),
+            levels_y
+          ),
+          error = function(e) NA
+        )
+      }
+
+      # Zero mass, structurally (aux_functions/zero_mass.R): the departure
+      # category empty in either arm, or any level empty in both. Applied as
+      # the limit to whichever prediction was produced -- a no-op when the
+      # direct fitter already put the cell at exactly zero.
+      zm <- zero_mass_cells(dat, levels_y, class = "cppo")
+      p_hat <- apply_zero_mass(p_hat, test_dat, zm, levels_y)
+      p_train <- tryCatch(align_prob(VGAM::fitted(fit_full$fit), levels_y), error = function(e) NA)
+      warnings <- c(warnings, zero_mass_tag("cppo", zm, levels_y))
 
       return(c(list(
         fit_ok = TRUE,
@@ -874,7 +920,11 @@ fxn_cppo <- function(dat, test_dat, levels_y,
         warnings = warnings,
         boundary = boundary,
         slack_min = slack_min,
-        engine = "vgam"
+        engine = "vgam",
+        pred_engine = pred_engine,
+        zero_mass = any(zm),
+        n_zero_mass_cells = sum(zm),
+        min_train_prob = min_train_prob(p_train, dat, levels_y)
       ), score_fields))
     }
 
@@ -917,7 +967,7 @@ fxn_cppo <- function(dat, test_dat, levels_y,
 
   # A non-converged optimizer has not established the constrained maximum, so
   # neither the likelihood nor the predictions can be trusted. This is a
-  # failure of the fit, reported as such (review issue 5).
+  # failure of the fit, reported as such.
   if (!full$converged || !red$converged) {
     return(fail_keep_score(c(warnings, sprintf(
       "cppo: direct optimizer did not converge (full: code %d, KKT %.2e, min obs prob %.2e; reduced: code %d, KKT %.2e, min obs prob %.2e)",
@@ -947,6 +997,15 @@ fxn_cppo <- function(dat, test_dat, levels_y,
     align_prob(pr, levels_y)
   }, error = function(e) NA)
 
+  # Zero mass (see the VGAM path). The direct fitter attains the limit, so
+  # apply_zero_mass() is a no-op here up to rounding; the flag is recorded.
+  zm <- zero_mass_cells(dat, levels_y, class = "cppo")
+  p_hat <- apply_zero_mass(p_hat, test_dat, zm, levels_y)
+  p_train <- tryCatch({
+    pr <- cppo_direct_predict(full, X, a_col = 1L, G = G); colnames(pr) <- levels_y; pr
+  }, error = function(e) NA)
+  warnings <- c(warnings, zero_mass_tag("cppo", zm, levels_y))
+
   c(list(
     fit_ok = TRUE,
     p_hat = p_hat,
@@ -957,6 +1016,10 @@ fxn_cppo <- function(dat, test_dat, levels_y,
     warnings = warnings,
     boundary = full$on_boundary,
     slack_min = min(full$slack_exposed, full$slack_unexposed),
-    engine = "direct"
+    engine = "direct",
+    pred_engine = "direct",
+    zero_mass = any(zm),
+    n_zero_mass_cells = sum(zm),
+    min_train_prob = min_train_prob(p_train, dat, levels_y)
   ), score_fields)
 }

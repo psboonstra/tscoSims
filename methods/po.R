@@ -25,10 +25,10 @@ fxn_po <- function(dat, test_dat, levels_y) {
     return(null_fit(warnings))
   }
 
-  # A returned object is not a converged fit (review issue 12). Non-convergence
-  # is a failure of the fitter and is reported as one; in 300 surveyed draws at
-  # n = 200 it did not occur, so this guards a rare event rather than reshaping
-  # the denominator.
+  # A returned object is not necessarily a converged fit. Non-convergence is a
+  # failure of the fitter and is reported as one (aux_functions/
+  # fit_converged.R); it is rare at these sample sizes, so this guards an
+  # unusual event rather than reshaping the denominator.
   conv_tags <- c(convergence_failure_tag("po", fit_full$fit),
                  convergence_failure_tag("po", fit_red$fit))
   if (length(conv_tags) > 0L) {
@@ -53,12 +53,23 @@ fxn_po <- function(dat, test_dat, levels_y) {
     error = function(e) NA
   )
 
+  # Zero mass (aux_functions/zero_mass.R): parallel cutpoints can zero a
+  # category only when it is unobserved in both arms, and align_prob() has
+  # already carried such a level at zero. Recorded for the same reason as the
+  # other classes, and `min_train_prob` watches for anything else.
+  zm <- zero_mass_cells(dat, levels_y, class = "po")
+  p_train <- tryCatch(align_prob(VGAM::fitted(fit_full$fit), levels_y), error = function(e) NA)
+  warnings <- c(warnings, zero_mass_tag("po", zm, levels_y))
+
   list(
     fit_ok = TRUE,
     p_hat = p_hat,
     stat = tst["stat"],
     df = tst["df"],
     p_value = tst["p"],
-    warnings = warnings
+    warnings = warnings,
+    zero_mass = any(zm),
+    n_zero_mass_cells = sum(zm),
+    min_train_prob = min_train_prob(p_train, dat, levels_y)
   )
 }

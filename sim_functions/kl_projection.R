@@ -5,9 +5,9 @@
 # The headline object of the study is a regret matrix. For a model class M
 # fitted at sample size n,
 #
-#     R_n(M) = E_X[ KL( p(.|X) || q_thetahat_n(.|X) ) ]        (what we measure)
+#     T_n(M) = E_X[ KL( p(.|X) || q_thetahat_n(.|X) ) ]        (what we measure)
 #     A(M)   = min_theta E_X[ KL( p(.|X) || q_theta(.|X) ) ]   (what this file computes)
-#     E_n(M) = R_n(M) - A(M)                                    (the residual)
+#     E_n(M) = T_n(M) - A(M)                                    (the residual)
 #
 # A(M) is the APPROXIMATION error: the price of using class M at all, which no
 # amount of data removes. E_n is the ESTIMATION error: the price of having only
@@ -16,7 +16,7 @@
 # negligible" as a statement about the model class rather than about one sample
 # size.
 #
-# E_n is defined operationally as the residual R_n - A. That makes it exact by
+# E_n is defined operationally as the residual T_n - A. That makes it exact by
 # construction and non-negative in every replicate, because A is the minimum of
 # the same risk functional over the same class. It is deliberately NOT defined
 # as E_X[KL(q_theta* || q_thetahat)]: that Pythagorean identity holds exactly
@@ -67,7 +67,7 @@
 # non-negative. If the headline accuracy comparison is run in RPS, the matching
 # baseline is the RPS risk EVALUATED AT theta*, not the minimum of RPS over the
 # class. Minimizing RPS over the class would give a smaller number, and
-# R_n - A_RPS would then converge to a positive constant instead of zero.
+# T_n - A_RPS would then converge to a positive constant instead of zero.
 # `kl_projection()` therefore returns `rps` and `brier` alongside `kl`, all
 # evaluated at the same theta*.
 
@@ -116,7 +116,7 @@ kl_quad_grid <- function(n_nodes = 40L, p_treat = 0.5) {
 # These are the SAME functionals score_method.R reports, taken against the
 # grid's probability masses instead of averaged over test rows. They are thin
 # wrappers precisely so the formulas exist in one place: if prob_rps() ever
-# changes, A_rps changes with it, and the regret stays a difference of two
+# changes, rps_at_projection changes with it, and the regret stays a difference of two
 # things computed the same way. Note the argument order flips -- score_method's
 # functions take (p_hat, p_true), these take (p, q) to read like KL(p||q).
 expected_kl <- function(p, q, wt) prob_kl(q, p, wt)
@@ -180,16 +180,16 @@ kl_fit_mr <- function(pseudo, levels_y) {
 # inequality gamma >= alpha_{K-2} - alpha_{K-1} is not expressible there (see
 # methods/cppo.R). fxn_cppo() checks validity and falls back to a constrained
 # fitter; a projection that skipped that check could return A(M) for a point
-# OUTSIDE the class (review issue 3). So the same validity test is applied
-# here, and additionally the projection must be INTERIOR -- a population
-# pseudo-fit on the boundary would mean the class's best approximation is a
-# limit point, and A(M) would then be an infimum the constrained fitter must
-# compute rather than a VGAM optimum.
+# OUTSIDE the class. So the same validity test is applied here, and
+# additionally the projection must be INTERIOR -- a population pseudo-fit on
+# the boundary would mean the class's best approximation is a limit point, and
+# A(M) would then be an infimum the constrained fitter must compute rather
+# than a VGAM optimum.
 #
-# Checked 2026-09-18 for all six scenarios at 40 nodes: every projection is
-# valid and interior, with the smallest slack 0.0201 on the exposed face under
-# `cppo_alt` (b2 = -0.1 against the admissibility bound of -0.120). The
-# assertion below turns that one-off check into a standing one.
+# For the six scenarios of this study at 40 nodes every projection is valid
+# and interior; the tightest case is `cppo_alt`, whose b2 = -0.1 sits 0.02
+# inside the admissibility bound of about -0.12 on the exposed face. The
+# assertion below makes that a standing check rather than a one-off.
 kl_fit_cppo <- function(pseudo, levels_y, G = cppo_G(levels_y), min_slack = 1e-3) {
   fit <- VGAM::vglm(
     Y ~ A + W, data = pseudo, weights = pseudo$wt,
@@ -221,15 +221,25 @@ kl_fit_tsco <- function(pseudo, levels_y, cutoff_level, stage2) {
     align_prob(predict(fit, newdata = nd, type = "prob"), levels_y))
 }
 
-# The projection classes, keyed by the same names `methods_seq` uses.
-kl_fitters <- function(levels_y, cutoff_level) {
-  list(
+# The projection classes, keyed by the same names build_method_list() in
+# sim_functions/method_setup.R uses, so that a (scenario, method) pair in the
+# scores table can be joined to its A(M). `cutoff_level2` adds the entries for
+# the TsCO methods fitted at the second cutoff; it may be omitted when only
+# the cutoff_level methods are wanted.
+kl_fitters <- function(levels_y, cutoff_level, cutoff_level2 = NULL) {
+  force(levels_y); force(cutoff_level); force(cutoff_level2)
+  out <- list(
     po        = function(pseudo) kl_fit_po(pseudo, levels_y),
     mr        = function(pseudo) kl_fit_mr(pseudo, levels_y),
     cppo      = function(pseudo) kl_fit_cppo(pseudo, levels_y),
     tsco_popo = function(pseudo) kl_fit_tsco(pseudo, levels_y, cutoff_level, "po"),
     tsco_pomr = function(pseudo) kl_fit_tsco(pseudo, levels_y, cutoff_level, "multinomial")
   )
+  if (!is.null(cutoff_level2)) {
+    out$tsco_popo2 <- function(pseudo) kl_fit_tsco(pseudo, levels_y, cutoff_level2, "po")
+    out$tsco_pomr2 <- function(pseudo) kl_fit_tsco(pseudo, levels_y, cutoff_level2, "multinomial")
+  }
+  out
 }
 
 
@@ -239,16 +249,20 @@ kl_fitters <- function(levels_y, cutoff_level) {
 
 # A(M) for one (scenario, method) pair.
 #
+# `cutoff_level` is the cutoff of the TsCO data-generating mechanisms AND of
+# the tsco_popo / tsco_pomr classes; `cutoff_level2` is the cutoff of the
+# tsco_popo2 / tsco_pomr2 classes (see sim_functions/method_setup.R).
+#
 # Returns the three risks at theta* -- `kl` is A(M); `rps` and `brier` are the
 # baselines to subtract when the headline comparison is run in those scores,
 # evaluated AT theta* rather than minimized in their own right (see the scoring
 # trap above). `q_star` is the projected distribution on the grid, kept so that
 # callers can inspect where the class fails rather than only by how much.
 # `p_true_fn` overrides the scenario lookup: a function of the grid returning an
-# n_grid x K matrix. Used by the validation script to hit parameter settings
-# that are not named scenarios, and later by the PO-to-TsCO continuum.
+# n_grid x K matrix, for parameter settings that are not named scenarios.
 kl_projection <- function(scenario, method, levels_y, cutoff_level = "5",
-                          n_nodes = 40L, fitters = NULL, p_true_fn = NULL) {
+                          n_nodes = 40L, fitters = NULL, p_true_fn = NULL,
+                          cutoff_level2 = NULL) {
 
   grid <- kl_quad_grid(n_nodes)
   p_true <- if (is.null(p_true_fn)) {
@@ -258,7 +272,7 @@ kl_projection <- function(scenario, method, levels_y, cutoff_level = "5",
   }
   pseudo <- kl_pseudo_data(grid, p_true, levels_y)
 
-  if (is.null(fitters)) fitters <- kl_fitters(levels_y, cutoff_level)
+  if (is.null(fitters)) fitters <- kl_fitters(levels_y, cutoff_level, cutoff_level2)
   if (!method %in% names(fitters)) stop("No projection fitter for method: ", method)
 
   f <- fitters[[method]](pseudo)
@@ -276,8 +290,8 @@ kl_projection <- function(scenario, method, levels_y, cutoff_level = "5",
 
 # The whole approximation-error table: one row per (scenario, method).
 kl_projection_table <- function(scenarios, methods, levels_y, cutoff_level = "5",
-                                n_nodes = 40L, verbose = TRUE) {
-  fitters <- kl_fitters(levels_y, cutoff_level)
+                                n_nodes = 40L, verbose = TRUE, cutoff_level2 = NULL) {
+  fitters <- kl_fitters(levels_y, cutoff_level, cutoff_level2)
   rows <- list()
   for (s in scenarios) for (m in methods) {
     r <- tryCatch(
@@ -285,11 +299,11 @@ kl_projection_table <- function(scenarios, methods, levels_y, cutoff_level = "5"
       error = function(e) list(kl = NA_real_, rps = NA_real_, brier = NA_real_,
                                err = conditionMessage(e))
     )
-    if (verbose) cat(sprintf("  %-16s %-10s A_kl = %.6e%s\n", s, m, r$kl,
+    if (verbose) cat(sprintf("  %-16s %-10s approx_div = %.6e%s\n", s, m, r$kl,
                              if (!is.null(r$err)) paste("   ERROR:", r$err) else ""))
     rows[[length(rows) + 1L]] <- data.frame(
       scenario = s, method = m, n_nodes = n_nodes,
-      A_kl = r$kl, A_rps = r$rps, A_brier = r$brier,
+      approx_div = r$kl, rps_at_projection = r$rps, brier_at_projection = r$brier,
       stringsAsFactors = FALSE)
   }
   do.call(rbind, rows)
@@ -300,20 +314,48 @@ kl_projection_table <- function(scenarios, methods, levels_y, cutoff_level = "5"
 ## Regret
 ## ---------------------------------------------------------------------------
 
-# R_n - A for one replicate's fitted probabilities. `p_hat` and `p_true` are on
-# whatever evaluation set the simulation used, so R_n carries Monte Carlo error
+# T_n - A for one replicate's fitted probabilities. `p_hat` and `p_true` are on
+# whatever evaluation set the simulation used, so T_n carries Monte Carlo error
 # from that set while A does not; use a large test set or the grid itself.
 #
-# Non-negativity of E_n depends on HOW R_n is evaluated. With the deterministic
-# quadrature grid (eval_by = "grid", the pipeline default) A and R_n are the
+# Non-negativity of E_n depends on HOW T_n is evaluated. With the deterministic
+# quadrature grid (eval_by = "grid", the pipeline default) A and T_n are the
 # same functional on the same grid and every accepted fit lies in the class, so
 # E_n >= 0 holds EXACTLY for every replicate -- process_main_results.R treats a
 # negative value as a validation failure. With a random Monte Carlo test set
-# (eval_by = "mc", wt = NULL) R_n carries sampling error that A does not, and a
-# lucky draw can put R_n a little below A. This helper supports both; the
+# (eval_by = "mc", wt = NULL) T_n carries sampling error that A does not, and a
+# lucky draw can put T_n a little below A. This helper supports both; the
 # non-negativity guarantee belongs to the first.
-kl_regret <- function(p_hat, p_true, A_kl, wt = NULL) {
+#
+# WHAT E_n IS (and is not). Writing p for the truth, p* for the projection
+# and p_hat for the fit,
+#
+#   E_n = T_n - A = E_X sum_k p_k log(p*_k / p_hat_k),
+#
+# the excess risk of p_hat over the best-in-class p* under the TRUE data
+# distribution: an estimation-regret term, weighted by p. It is NOT in general
+# the KL divergence KL(p* || p_hat) = E_X sum_k p*_k log(p*_k / p_hat_k), which
+# is weighted by p*. The difference E_X sum_k (p_k - p*_k) log(p*_k / p_hat_k)
+# vanishes at first order in (theta_hat - theta*) for any smooth class (the
+# p-weighted piece by the projection's stationarity, the p*-weighted piece
+# because sum_k d p*_k = 0), but at second order it is
+# (1/2) delta' (H - I*) delta, where H = -E_X sum_k p_k d^2 log p*_k is the
+# Hessian in the n E_n -> (1/2) Z' H Z limit and I* is the Fisher information
+# of the class at theta* as if the class were true. So the two agree exactly
+# when
+#   (a) the class contains the truth (p = p*, A = 0, E_n = T_n = KL(p || p_hat)),
+#   (b) the class is a canonical exponential family, as `mr` is: log(p*/p_hat)
+#       is then linear in the sufficient statistics plus a y-free term, the
+#       projection's first-order condition is exact moment matching, and the
+#       Pythagorean identity KL(p||p_hat) = KL(p||p*) + KL(p*||p_hat) holds on
+#       the same grid the projection was computed on;
+# and differ at the same O_p(1/n) order as E_n itself for the curved classes
+# (po, cppo, tsco_*) under misspecification, with H - I* of no fixed sign. Do
+# not describe E_n as "the KL divergence between the fit and the projection"
+# except for `mr`. Its non-negativity comes from p* minimizing E_p[-log q]
+# over the class, not from being a divergence between p_hat and p*.
+kl_regret <- function(p_hat, p_true, approx_div, wt = NULL) {
   if (is.null(wt)) wt <- rep(1 / nrow(as.matrix(p_true)), nrow(as.matrix(p_true)))
-  R_n <- expected_kl(p_true, p_hat, wt)
-  c(R_n = R_n, A = A_kl, E_n = R_n - A_kl)
+  total_div <- expected_kl(p_true, p_hat, wt)
+  c(total_div = total_div, approx_div = approx_div, est_div = total_div - approx_div)
 }

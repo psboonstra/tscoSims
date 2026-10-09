@@ -20,8 +20,8 @@
 # mass across the whole scale. RPS, built on the cumulative probabilities, is
 # the ordinal analogue and is the primary accuracy metric here.
 
-# WEIGHTS ON THE EVALUATION ROWS (added 2026-09-17)
-# -------------------------------------------------
+# WEIGHTS ON THE EVALUATION ROWS
+# ------------------------------
 # Every metric here is an expectation over the covariate distribution. There
 # are two ways to take it:
 #
@@ -35,11 +35,12 @@
 # only thing left to integrate is X -- and with A binary and W univariate
 # normal, that is a two-point sum times a Gauss-Hermite rule. The quadrature
 # route is converged to nine significant figures at ten nodes, against ~1% for
-# a 20,000-row Monte Carlo test set, so there is no reason to use sampling.
+# a 20,000-row Monte Carlo test set, so the study uses quadrature
+# (sim_functions/eval_setup.R).
 #
 # `wt` carries the probability mass of each evaluation row and must sum to 1.
-# Passing wt = NULL reproduces the unweighted average exactly, so old calls are
-# unaffected.
+# Passing wt = NULL gives the unweighted average, which is the Monte Carlo
+# route.
 .eval_wt <- function(wt, n, tol = 1e-8) {
   if (is.null(wt)) return(rep(1 / n, n))
   if (length(wt) != n) stop("wt must have one entry per evaluation row.")
@@ -98,8 +99,7 @@ score_method <- function(fit, p_true, alpha = 0.05, wt = NULL) {
   fit_ok <- isTRUE(fit$fit_ok)
   # A prediction is only a prediction if it is a valid probability matrix of
   # the right shape and labeling; see valid_prob_matrix() in
-  # aux_functions/align_prob.R. `is.matrix()` alone let malformed output
-  # through (review issue 10).
+  # aux_functions/align_prob.R.
   pred_ok <- valid_prob_matrix(fit$p_hat, p_true)
 
   # PRIMARY test: whatever the method wrapper puts in stat / df / p_value,
@@ -133,7 +133,11 @@ score_method <- function(fit, p_true, alpha = 0.05, wt = NULL) {
     brier = if (pred_ok) prob_brier(fit$p_hat, p_true, wt) else NA_real_,
     rps = if (pred_ok) prob_rps(fit$p_hat, p_true, wt) else NA_real_,
     mae = if (pred_ok) prob_mae(fit$p_hat, p_true, wt) else NA_real_,
-    kl = if (pred_ok) prob_kl(fit$p_hat, p_true, wt) else NA_real_,
+    # T_n(M) of the manuscript: the total divergence E_X KL(pi(X) || p_hat(X)),
+    # which process_main_results.R splits as approx_div + est_div. It IS a KL
+    # divergence (between the true and fitted joint laws, which share F_X);
+    # the estimation part is not.
+    total_div = if (pred_ok) prob_kl(fit$p_hat, p_true, wt) else NA_real_,
     n_warnings = length(fit$warnings),
     warnings = paste(unique(fit$warnings), collapse = " | "),
     # Optional fields. `boundary` is TRUE when the constrained MLE sits on the
@@ -147,6 +151,14 @@ score_method <- function(fit, p_true, alpha = 0.05, wt = NULL) {
     # processor can classify at any threshold rather than one hidden cutoff.
     slack_min = if (is.null(fit$slack_min)) NA_real_ else as.numeric(fit$slack_min),
     engine = if (is.null(fit$engine)) NA_character_ else as.character(fit$engine),
+    pred_engine = if (is.null(fit$pred_engine)) NA_character_ else as.character(fit$pred_engine),
+    # Zero mass (aux_functions/zero_mass.R): TRUE when the class's own MLE puts
+    # exactly zero probability on some (arm, category) cell with positive true
+    # probability, so that total_div is Inf by construction rather than by a stopping
+    # rule. `min_train_prob` is the empirical backstop.
+    zero_mass = if (is.null(fit$zero_mass)) NA else isTRUE(fit$zero_mass),
+    n_zero_mass_cells = if (is.null(fit$n_zero_mass_cells)) NA_integer_ else as.integer(fit$n_zero_mass_cells),
+    min_train_prob = if (is.null(fit$min_train_prob)) NA_real_ else as.numeric(fit$min_train_prob),
     # Score-test diagnostics: smallest eigenvalue and condition number of the
     # efficient information, condition number of the nuisance block, and the
     # per-observation nuisance score (should be ~0 at an interior reduced fit).
@@ -158,6 +170,8 @@ score_method <- function(fit, p_true, alpha = 0.05, wt = NULL) {
 }
 
 # Returned by a methods/*.R function when the model could not be fit at all.
+# `warnings` should say why: the wrappers pass through the messages collected
+# by safe_fit(), which include the error text of a failed call.
 null_fit <- function(warnings = character()) {
   list(
     fit_ok = FALSE,
