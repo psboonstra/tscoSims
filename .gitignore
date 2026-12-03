@@ -8,6 +8,7 @@ summaries/all_scores_decomposed.rds
 figures/
 talk/
 ecmodat/
+cppo_data_examples/
 manuscript_checklist.md
 .DS_Store
 .fuse_hidden*
