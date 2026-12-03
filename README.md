@@ -67,7 +67,7 @@ build and warns if the table's build differs from theirs.
 ## Layout
 
     run_sims.R                       top-level script: one array_id per run
-    run_sims.txt                     SLURM submission script
+    run_sims_generic.txt             generic SLURM submission script (requires account information)
     build_A_table.R                  exact approximation error A(M) per model class and scenario
     process_main_results.R           aggregates out/job*_scores.csv into summaries/
     plot_results.R                   figures from summaries/, one baseline per run
@@ -98,19 +98,6 @@ build and warns if the table's build differs from theirs.
       zero_mass.R                    cells a class's MLE puts at exactly zero
       tsco_provenance.R              stamp and read the tsco commit
 
-    cppo_data_examples/              CPPO for the two data examples
-      fit_cppo.R                     constrained maximum likelihood for CPPO, any number of levels
-      check_fit_cppo.R               checks fit_cppo() against rms::orm and methods/cppo.R
-      sim_hiv.R  hiv_fits.R          simulated data with the HIV example's margins, and the fits compared
-      sim_study.R                    the comparison over 200 simulated datasets
-      sim_study_summary.R            its tables (sim_study_summary.txt, from sim_study_results.rds)
-      hiv_cppo_template.R            the same fits for the HIV data
-
-    ecmodat/                         the preliminary ECMO data example
-      analysis.R                     PO and PO|Death|PO
-      analysis_cppo.R                CPPO
-                                     (the data are not distributed)
-
     verification/                    stand-alone checks of the methods and an independent
                                      Python implementation; see verification/README.md
 
@@ -136,16 +123,17 @@ Generated, in the order they are produced:
 The header of `run_sims.R` has the full step-by-step instructions, including
 how to install `tsco` so that its commit is recorded. In outline:
 
-1. Install `tsco` on the cluster.
-2. `Rscript build_A_table.R`, under that same `tsco` build. This writes
+1. Put your details in `run_sims_generic.txt` and save a copy as `run_sims.txt`.
+2. Install `tsco` on the cluster.
+3. `Rscript build_A_table.R`, under that same `tsco` build. This writes
    `summaries/A_approximation_error.{rds,csv}`.
-3. In `run_sims.R` set `my_computer = FALSE`. In `run_sims.txt` set the paths,
+4. In `run_sims.R` set `my_computer = FALSE`. In `run_sims.txt` set the paths,
    account and e-mail address to your own and the array range to
    `--array=1-1800`. Clear `out/` of score files from any earlier run.
-4. `sbatch run_sims.txt`. Each array writes `out/job<id>_scores.csv`; expect
+5. `sbatch run_sims.txt`. Each array writes `out/job<id>_scores.csv`; expect
    a few minutes per array at the smallest sample size.
-5. `Rscript process_main_results.R`, once, when all arrays have finished.
-6. Figures, one run per baseline:
+6. `Rscript process_main_results.R`, once, when all arrays have finished.
+7. Figures, one run per baseline:
 
        Rscript plot_results.R                                             # main text
        Rscript -e 'plot_baseline <- "uniform"; source("plot_results.R")'  # supplement

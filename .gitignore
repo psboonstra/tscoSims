@@ -16,4 +16,5 @@ methods/.fuse_hidden*
 sim_functions/.fuse_hidden*
 verification/.fuse_hidden*
 package-review.txt
+run_sims.txt
 create_package-review.R

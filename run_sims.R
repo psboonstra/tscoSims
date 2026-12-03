@@ -26,7 +26,9 @@
 # the login node, from an R session started in this directory; step 5 is
 # the submission.
 #
-#  1. Make sure a personal R library exists and that R knows about it. R reads
+#  1. Fill in your details in run_sims_generic.txt and save as run_sims.txt.
+#  
+#  2. Make sure a personal R library exists and that R knows about it. R reads
 #     its list of library folders ONCE, at startup, and includes
 #     R_LIBS_USER only if that folder already exists -- so create it, then
 #     restart R:
@@ -40,7 +42,7 @@
 #     create it, and set R_LIBS_USER=<that folder> in ~/.Renviron AND export
 #     it in run_sims.txt (Rscript --vanilla ignores ~/.Renviron).
 #
-#  2. Install the tsco package that this run should use. Either route records
+#  3. Install the tsco package that this run should use. Either route records
 #     the git commit in the score files (see aux_functions/tsco_provenance.R):
 #
 #         remotes::install_github("<user>/tsco")              # from GitHub
@@ -58,14 +60,14 @@
 #     One of the two commit fields must be non-NULL; Config/tsco/dirty, if
 #     present, must be false.
 #
-#  3. Build the approximation-error table under that same tsco build:
+#  4. Build the approximation-error table under that same tsco build:
 #
 #         Rscript build_A_table.R
 #
 #     It writes summaries/A_approximation_error.{rds,csv}, stamped with the
 #     commit, and must cover every method in `methods_seq` below.
 #
-#  4. Set the design in the config block below: my_computer = FALSE,
+#  5. Set the design in the config block below: my_computer = FALSE,
 #     scenario_seq / n_seq / sims_per_scenario / reps_per_array /
 #     methods_seq. The number of arrays is
 #
@@ -83,7 +85,7 @@
 #     from any earlier run: process_main_results.R reads every
 #     out/job*_scores.csv it finds.
 #
-#  5. Submit and watch:
+#  6. Submit and watch:
 #
 #         sbatch run_sims.txt
 #         squeue -u $USER
@@ -92,7 +94,7 @@
 #     stdout/stderr go to out/<jobid>_<id>.out and .err. Expect a few
 #     minutes per array at n = 200 with 200 replicates and six methods.
 #
-#  6. When all arrays have finished:
+#  7. When all arrays have finished:
 #
 #         Rscript process_main_results.R
 #
