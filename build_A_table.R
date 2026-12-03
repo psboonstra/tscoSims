@@ -23,11 +23,15 @@ levels_y <- as.character(0:5)
 cutoff_level <- "5"          # must match run_sims.R
 cutoff_level2 <- "4"         # must match run_sims.R
 n_nodes <- 40L               # must match run_sims.R's n_eval_nodes
-scenarios <- c("null", "po_alt", "cppo_alt", "tsco_alt", "tsco_alt_stage2", "none_true")
 methods <- c("po", "mr", "cppo", "tsco_popo", "tsco_pomr", "tsco_popo2", "tsco_pomr2")
 
 source("sim_functions/score_method.R")
 source("sim_functions/true_probs.R")
+
+# Every scenario under every baseline: the eight main-text scenarios (ECMO)
+# and their sensitivity versions (see BASELINES in true_probs.R). Must cover
+# every scenario in run_sims.R's scenario_seq.
+scenarios <- unlist(lapply(names(BASELINES), scenario_names))
 source("aux_functions/safe_fit.R")
 source("aux_functions/align_prob.R")
 source("aux_functions/vglm_helpers.R")

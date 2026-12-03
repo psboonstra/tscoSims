@@ -67,12 +67,18 @@
 #
 #  4. Set the design in the config block below: my_computer = FALSE,
 #     scenario_seq / n_seq / sims_per_scenario / reps_per_array /
-#     methods_seq. Then find out how many arrays that is: in an R session,
-#     run this file from the top down through the line
-#     source("sim_functions/scenario_setup.R") and read `total_num_arrays`
-#     (the script also prints it). Put that number in `--array=1-N` in
-#     run_sims.txt. (Sourcing scenario_setup.R on its own prints the count
-#     for ITS defaults, not for this config block.) Every array beyond N fails at the stopifnot() below, and
+#     methods_seq. The number of arrays is
+#
+#         length(scenario_seq) * length(n_seq) * sims_per_scenario / reps_per_array
+#
+#     (8 * 3 * 25 = 600 for the main-text scenarios; 24 * 3 * 25 = 1800 with
+#     the two sensitivity baselines: uniform is arrays 601-1200, rare is
+#     1201-1800).
+#     To have R confirm it, run this file from the top down through the line
+#     source("sim_functions/scenario_setup.R"); it prints the count. Put
+#     that number in `--array=1-N` in run_sims.txt. (scenario_setup.R has no
+#     defaults of its own and stops if sourced without the four inputs.)
+#     Every array beyond N fails at the stopifnot() below, and
 #     --mail-type=FAIL sends one email per failure. Clear out/ of score files
 #     from any earlier run: process_main_results.R reads every
 #     out/job*_scores.csv it finds.
@@ -119,17 +125,32 @@ if (my_computer) {
   array_id = as.numeric(Sys.getenv("SLURM_ARRAY_TASK_ID"))
 }
 
-# The design. `scenario_seq` (default in scenario_setup.R: all six scenarios)
-# and `n_seq` define the (scenario, n) cells; `sims_per_scenario` is the number
+# The design. `scenario_seq` and `n_seq` define the (scenario, n) cells; `sims_per_scenario` is the number
 # of independent datasets per cell and `reps_per_array` how many of those one
 # array_id handles, so each cell occupies sims_per_scenario / reps_per_array
 # consecutive array_ids. `methods_seq` names the methods to run, in order,
 # from the list built by build_method_list() below.
-#scenario_seq = c("null", "po_alt", "cppo_alt", "tsco_alt", "tsco_alt_stage2", "none_true")
+# Order matters: scenario_setup.R assigns array_ids in this order, so a new
+# scenario is APPENDED, which leaves every existing array_id (and seed) alone
+# and lets the new scenarios run as the arrays past the old total.
+# Arrays 1-600: the eight main-text scenarios (ECMO baseline). Arrays 601-1200
+# (uniform) and 1201-1800 (rare): the same eight DGMs under the two sensitivity
+# baselines of the supplement, 600 arrays per baseline, named
+# "<dgm>_<baseline>" (sim_functions/true_probs.R, BASELINES). Literal
+# names here because true_probs.R is sourced after scenario_setup.R; the
+# stopifnot() below true_probs.R checks that every name parses.
+scenario_seq = c("null", "po_alt", "cppo_alt", "tsco_alt", "tsco_alt_stage2", "none_true",
+                 "tsco_alt_stage1", "tsco_alt_wsign",
+                 "null_uniform", "po_alt_uniform", "cppo_alt_uniform", "tsco_alt_uniform",
+                 "tsco_alt_stage2_uniform", "none_true_uniform", "tsco_alt_stage1_uniform",
+                 "tsco_alt_wsign_uniform",
+                 "null_rare", "po_alt_rare", "cppo_alt_rare", "tsco_alt_rare",
+                 "tsco_alt_stage2_rare", "none_true_rare", "tsco_alt_stage1_rare",
+                 "tsco_alt_wsign_rare")
 methods_seq = c("po", "mr", "cppo", "tsco_popo", "tsco_popo2", "tsco_pomr2")
 n_seq = c(200, 500, 1000)
 reps_per_array = 200
-sims_per_scenario = reps_per_array * 20
+sims_per_scenario = reps_per_array * 25
 
 # Outcome levels are labeled 0..5 to match the manuscript. `cutoff_level` is
 # the paper's C, the first level of the UPPER partition of a TsCO model, and it
@@ -170,6 +191,7 @@ source("sim_functions/method_setup.R")
 source("sim_functions/dataset_diagnostics.R")
 source("sim_functions/kl_projection.R")
 source("sim_functions/true_probs.R")
+invisible(scenario_parts(scenario_seq))   # every scenario name must be a known (dgm, baseline)
 if (my_computer) source("sim_functions/check_dgm.R")
 source("aux_functions/safe_fit.R")
 source("aux_functions/align_prob.R")

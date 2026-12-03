@@ -3,13 +3,17 @@
 #
 #   source("sim_functions/true_probs.R"); source("sim_functions/check_dgm.R")
 #
-# Three things are verified:
+# Four things are verified:
 #   1. every DGM sits exactly on BASELINE_PROBS at A = 0, W = 0;
 #   2. the PO, CPPO and TsCO parameterizations reproduce the manuscript's
 #      Tables 3 and 4 to the three decimals printed there;
 #   3. the implied MARGINAL distribution of each scenario is reported, because
 #      matching at W = 0 does not make the marginals match -- and it is the
-#      marginal that determines realized cell counts and hence separation.
+#      marginal that determines realized cell counts and hence separation;
+#   4. the sensitivity baselines (BASELINES other than ecmo): every scenario
+#      sits on its own baseline at the origin, the CPPO departure is
+#      admissible with slack, and the baseline-specific values of b2 and of
+#      the none_true treated arm are printed.
 
 ok <- TRUE
 
@@ -108,7 +112,11 @@ tab5 <- list(
   list("cppo_alt",        c(0.379, 0.069, 0.065, 0.109, 0.005, 0.373)),
   list("tsco_alt",        c(0.358, 0.057, 0.051, 0.081, 0.020, 0.433)),
   list("tsco_alt_stage2", c(0.301, 0.067, 0.067, 0.123, 0.033, 0.409)),
-  list("none_true",       c(0.290, 0.110, 0.050, 0.090, 0.020, 0.440))
+  list("none_true",       c(0.290, 0.110, 0.050, 0.090, 0.020, 0.440)),
+  # Not in Table 5. tsco_alt_stage1 is Table 2's {b1, b2} = {0.5, 0} row;
+  # tsco_alt_wsign coincides with tsco_alt at W = 0 by construction.
+  list("tsco_alt_stage1", c(0.335, 0.053, 0.048, 0.076, 0.019, 0.470)),
+  list("tsco_alt_wsign",  c(0.358, 0.057, 0.051, 0.081, 0.020, 0.433))
 )
 
 old_beta_W <- BETA_W
@@ -127,7 +135,7 @@ cat("    realized cell counts, and so separation and finite-sample behavior.\n\n
 
 set.seed(1)
 big <- make_covariates(400000)
-scenarios <- c("null", "po_alt", "cppo_alt", "tsco_alt", "tsco_alt_stage2", "none_true")
+scenarios <- unlist(lapply(names(BASELINES), scenario_names))
 
 cat(sprintf("  %-17s %-7s %s\n", "scenario", "arm", "marginal Pr(Y = k), k = 0..5"))
 cat("  ", strrep("-", 62), "\n", sep = "")
@@ -150,6 +158,23 @@ for (sc in scenarios) {
   mn <- min(colMeans(p[big$A == 0, , drop = FALSE]),
             colMeans(p[big$A == 1, , drop = FALSE]))
   cat(sprintf("    %-17s %5.1f  (per 100 per arm)\n", sc, mn * 100))
+}
+
+cat("\n=== 6. sensitivity baselines ===\n")
+for (b in setdiff(names(BASELINES), "ecmo")) {
+  bl <- BASELINES[[b]]
+  cat(sprintf("\n  %-8s baseline %s\n", b, paste(sprintf("%.3f", bl), collapse = " ")))
+  for (sc in scenario_names(b)) {
+    got <- as.numeric(true_prob_scenario(data.frame(A = 0, W = 0), sc))
+    dev <- max(abs(got - bl))
+    ok <- report(sprintf("%-24s at origin", sc), dev < 1e-10, sprintf("max dev %.2e", dev)) && ok
+  }
+  b2 <- cppo_b2_for(bl)
+  bound <- cppo_b2_bound(bl)
+  ok <- report(sprintf("%-24s b2 = %.2f admissible", "cppo_alt", b2), b2 > bound,
+               sprintf("bound %.3f, slack %.3f, top-cutpoint LOR %.2f", bound, b2 - bound, 0.5 + b2)) && ok
+  cat(sprintf("  none_true treated arm:  %s\n",
+              paste(sprintf("%.3f", none_true_treat(bl)), collapse = " ")))
 }
 
 cat("\n", if (ok) "ALL DGM CHECKS PASSED" else "SOME DGM CHECKS FAILED", "\n\n", sep = "")

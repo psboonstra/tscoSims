@@ -10,7 +10,7 @@
 #SBATCH --job-name=tscoSims
 #SBATCH --time=0-04:00:00
 #SBATCH --mem-per-cpu=4000
-#SBATCH --array=1-450
+#SBATCH --array=901-1800
 #SBATCH --cpus-per-task=1
 #SBATCH --nodes=1-1
 

@@ -50,8 +50,23 @@ fxn_mr <- function(dat, test_dat, levels_y) {
   # MLE and VGAM stops short of the limit. p_hat is pushed to the limit --
   # flagged cells exactly zero -- so that KL is Inf where the class's own MLE
   # says it is, rather than a stopping-rule artifact.
+  # The limit is taken on the log scale (mr_limit_probs): with the empty cell's
+  # A coefficient run out to -26 the fit can also carry an extreme W slope, and
+  # at the outer quadrature nodes the response-scale prediction puts
+  # numerically ALL of a row's mass on the flagged category, so zeroing it on
+  # the response scale would leave an all-zero row and an invalid p_hat.
   zm <- zero_mass_cells(dat, levels_y, class = "mr")
-  p_hat <- apply_zero_mass(p_hat, test_dat, zm, levels_y)
+  if (any(zm) && is.matrix(p_hat)) {
+    fit_cats <- fit_full$fit@extra$colnames.y          # the levels VGAM fitted, reference first
+    eta <- tryCatch(VGAM::predictvglm(fit_full$fit, newdata = test_dat, type = "link"),
+                    error = function(e) NULL)
+    if (!is.null(eta) && length(fit_cats) == ncol(eta) + 1L) {
+      p_obs <- mr_limit_probs(eta, fit_cats, zero_rows(zm[fit_cats, , drop = FALSE], test_dat, fit_cats))
+      p_hat <- align_prob(p_obs, levels_y)              # globally absent levels come back as zero columns
+    } else {
+      p_hat <- apply_zero_mass(p_hat, test_dat, zm, levels_y)
+    }
+  }
   p_train <- tryCatch(align_prob(VGAM::fitted(fit_full$fit), levels_y), error = function(e) NA)
   warnings <- c(warnings, zero_mass_tag("mr", zm, levels_y))
 

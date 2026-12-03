@@ -902,11 +902,13 @@ fxn_cppo <- function(dat, test_dat, levels_y,
       }
 
       # Zero mass, structurally (aux_functions/zero_mass.R): the departure
-      # category empty in either arm, or any level empty in both. Applied as
-      # the limit to whichever prediction was produced -- a no-op when the
-      # direct fitter already put the cell at exactly zero.
+      # category or the top category empty in either arm, or any level empty
+      # in both. Applied as the limit to whichever prediction was produced --
+      # a no-op for the departure category when the direct fitter already put
+      # the cell at exactly zero; for an empty top cell the mass VGAM left
+      # there (gamma stopped short of +Inf) is moved into K-2.
       zm <- zero_mass_cells(dat, levels_y, class = "cppo")
-      p_hat <- apply_zero_mass(p_hat, test_dat, zm, levels_y)
+      p_hat <- cppo_zero_mass_limit(p_hat, test_dat, zm, levels_y)
       p_train <- tryCatch(align_prob(VGAM::fitted(fit_full$fit), levels_y), error = function(e) NA)
       warnings <- c(warnings, zero_mass_tag("cppo", zm, levels_y))
 
@@ -997,10 +999,11 @@ fxn_cppo <- function(dat, test_dat, levels_y,
     align_prob(pr, levels_y)
   }, error = function(e) NA)
 
-  # Zero mass (see the VGAM path). The direct fitter attains the limit, so
-  # apply_zero_mass() is a no-op here up to rounding; the flag is recorded.
+  # Zero mass (see the VGAM path). The direct fitter attains the limit for the
+  # departure category, so this is a no-op there up to rounding; an empty top
+  # cell is moved into K-2 as on the VGAM path. The flag is recorded.
   zm <- zero_mass_cells(dat, levels_y, class = "cppo")
-  p_hat <- apply_zero_mass(p_hat, test_dat, zm, levels_y)
+  p_hat <- cppo_zero_mass_limit(p_hat, test_dat, zm, levels_y)
   p_train <- tryCatch({
     pr <- cppo_direct_predict(full, X, a_col = 1L, G = G); colnames(pr) <- levels_y; pr
   }, error = function(e) NA)

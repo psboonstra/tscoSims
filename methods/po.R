@@ -53,11 +53,14 @@ fxn_po <- function(dat, test_dat, levels_y) {
     error = function(e) NA
   )
 
-  # Zero mass (aux_functions/zero_mass.R): parallel cutpoints can zero a
-  # category only when it is unobserved in both arms, and align_prob() has
-  # already carried such a level at zero. Recorded for the same reason as the
-  # other classes, and `min_train_prob` watches for anything else.
+  # Zero mass (aux_functions/zero_mass.R): parallel cutpoints zero a category
+  # when it is unobserved in both arms (align_prob() already carries such a
+  # level at zero), or when an arm's observations all sit in the lowest or
+  # the highest category, which sends the A coefficient to +/-Inf and zeroes
+  # the far side in that arm -- negligible for K = 6 at these n, but applied
+  # for consistency with the stages of the TsCO wrappers.
   zm <- zero_mass_cells(dat, levels_y, class = "po")
+  p_hat <- apply_zero_mass(p_hat, test_dat, zm, levels_y)
   p_train <- tryCatch(align_prob(VGAM::fitted(fit_full$fit), levels_y), error = function(e) NA)
   warnings <- c(warnings, zero_mass_tag("po", zm, levels_y))
 

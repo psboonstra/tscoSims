@@ -1,22 +1,21 @@
 # Builds `all_scenarios`, the full grid of simulation scenarios, and assigns
 # each row a contiguous block of array_ids. One array_id == one output file.
 #
-# Inputs (set in run_sims.R, defaults supplied here so the file can be sourced
-# on its own to inspect the design):
+# Inputs, all REQUIRED and normally set by run_sims.R's config block:
 #   scenario_seq, n_seq, sims_per_scenario, reps_per_array
 #
-# The packages are attached here as well as in run_sims.R so that
-#   Rscript -e 'source("sim_functions/scenario_setup.R"); total_num_arrays'
-# works from a bare shell. Note that the number it prints is for the DEFAULTS
-# above, not for run_sims.R's config block; see step 4 in run_sims.R.
+# There are deliberately no defaults. A default silently answers "how many
+# arrays?" for a design that is not the one being run, and that number ends
+# up in --array. To inspect a design from a bare shell, pass the four values:
+#
+#   Rscript -e 'scenario_seq <- c("null", "po_alt", "cppo_alt", "tsco_alt", "tsco_alt_stage2", "none_true");
+#               n_seq <- c(200, 500, 1000); reps_per_array <- 200; sims_per_scenario <- 25 * reps_per_array;
+#               source("sim_functions/scenario_setup.R"); total_num_arrays'
 suppressPackageStartupMessages({library(dplyr); library(tidyr); library(tibble)})
 
-if (!exists("scenario_seq")) {
-  scenario_seq <- c("null", "po_alt", "cppo_alt", "tsco_alt", "tsco_alt_stage2", "none_true")
+for (v in c("scenario_seq", "n_seq", "sims_per_scenario", "reps_per_array")) {
+  if (!exists(v)) stop("scenario_setup.R needs `", v, "` to be defined first (see the header comment).")
 }
-if (!exists("n_seq")) {n_seq <- c(200, 500, 1000)}
-if (!exists("sims_per_scenario")) {sims_per_scenario <- 1000}
-if (!exists("reps_per_array")) {reps_per_array <- 25}
 
 stopifnot(sims_per_scenario %% reps_per_array == 0)
 

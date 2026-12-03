@@ -39,19 +39,39 @@
 # Levels 0..5, as in the manuscript.
 BASELINE_LEVELS <- as.character(0:5)
 
-# Standard-of-care distribution in the pediatric ECMO trial (manuscript Tables
-# 1-5). Positions correspond to levels 0..5.
-BASELINE_PROBS <- c(0.27, 0.06, 0.06, 0.11, 0.03, 0.47)
+# Control-arm baselines, positions corresponding to levels 0..5. `ecmo` is the
+# standard-of-care distribution in the pediatric ECMO trial (manuscript Tables
+# 1-5) and is the baseline of the eight main-text scenarios. The others are
+# the supplement's sensitivity analyses: the same eight DGMs with the same
+# logit-scale effect sizes, differing only in the baseline (and, for the
+# scenarios with baseline-specific rules, see cppo_b2_for() and
+# none_true_treat() below). They were chosen by screen_baselines.R: `uniform`
+# removes the thin category 4 that bounds CPPO and the 47% top category that
+# makes stage 2 easy; `rare` is a monotone decreasing, 5%-mortality shape
+# under which PO's approximation error from a TsCO truth is a quarter of the
+# ECMO value while its projected Delta_5 is two to three times the truth.
+BASELINES <- list(
+  ecmo    = c(0.27, 0.06, 0.06, 0.11, 0.03, 0.47),
+  uniform = rep(1 / 6, 6),
+  rare    = c(0.30, 0.25, 0.20, 0.12, 0.08, 0.05)
+)
+
+# The ECMO baseline keeps its original name: every function below defaults to
+# it, and check_dgm.R's Table checks and the manuscript's Tables 1-3 are
+# statements about it.
+BASELINE_PROBS <- BASELINES$ecmo
 
 # Coefficient on the continuous nuisance covariate W, used in whichever linear
 # predictors the DGM has. Set to 0 to recover the manuscript's Z-only design.
 BETA_W <- 0.5
 
-stopifnot(
-  length(BASELINE_PROBS) == length(BASELINE_LEVELS),
-  abs(sum(BASELINE_PROBS) - 1) < 1e-12,
-  all(BASELINE_PROBS > 0)
-)
+for (b in names(BASELINES)) {
+  stopifnot(
+    length(BASELINES[[b]]) == length(BASELINE_LEVELS),
+    abs(sum(BASELINES[[b]]) - 1) < 1e-12,
+    all(BASELINES[[b]] > 0)
+  )
+}
 
 
 ## ---------------------------------------------------------------------------
@@ -333,42 +353,156 @@ true_prob_vectors <- function(dat,
 
 
 ## ---------------------------------------------------------------------------
+## Scenario names
+##
+## A scenario is a (DGM, baseline) pair, and its NAME is the single key that
+## every downstream file uses -- run_sims.R's scenario_seq, the score files,
+## the A table, process_main_results.R's joins, plot_results.R's labels. The
+## eight main-text scenarios keep their bare DGM names and the ECMO baseline;
+## a sensitivity scenario is "<dgm>_<baseline>" (e.g. "tsco_alt_uniform").
+## `scenario_parts()` inverts the naming; `scenario_names()` lists the names
+## for one baseline in the manuscript's DGM order.
+## ---------------------------------------------------------------------------
+
+DGM_NAMES <- c("null", "po_alt", "cppo_alt", "none_true", "tsco_alt",
+               "tsco_alt_stage1", "tsco_alt_stage2", "tsco_alt_wsign")
+
+scenario_names <- function(baseline = "ecmo", dgms = DGM_NAMES) {
+  if (!baseline %in% names(BASELINES)) stop("Unknown baseline: ", baseline)
+  if (identical(baseline, "ecmo")) dgms else paste(dgms, baseline, sep = "_")
+}
+
+scenario_parts <- function(scenario) {
+  out <- data.frame(scenario = scenario, dgm = NA_character_, baseline = NA_character_,
+                    stringsAsFactors = FALSE)
+  for (b in names(BASELINES)) {
+    nm <- scenario_names(b)
+    hit <- match(scenario, nm)
+    out$dgm[!is.na(hit)] <- DGM_NAMES[hit[!is.na(hit)]]
+    out$baseline[!is.na(hit)] <- b
+  }
+  if (any(is.na(out$dgm))) stop("Unknown scenario: ", paste(scenario[is.na(out$dgm)], collapse = ", "))
+  out
+}
+
+
+## ---------------------------------------------------------------------------
+## Baseline-specific rules for two of the DGMs
+## ---------------------------------------------------------------------------
+
+# DGM3 (cppo_alt). The CPPO departure b2 at the top cutpoint is bounded below
+# by the baseline, a_{K-2} >= a_{K-1} - b2, because beyond that bound the
+# second-to-top category gets negative probability in the treated arm (see
+# true_prob_cppo and the manuscript's Table 3). The ECMO baseline has 3% in
+# category 4, so the bound is -0.120 and the departure can only be small. The
+# rule used for every baseline is: the departure that removes the treatment
+# effect at the top cutpoint, b2 = -b1 ("adverse events down, death
+# unchanged", in CPPO form), unless the bound forbids it, in which case b2 is
+# the bound plus a margin that keeps the class interior (at the bound itself
+# category 4 is empty in the treated arm, which violates positivity). Under
+# ECMO the rule evaluates to -0.1001, rounded to the manuscript's -0.1 -- a
+# value chosen before the rule and consistent with it. Under the other
+# baselines the bound is far away (about -0.9 for uniform, -1.0 for rare) and
+# b2 = -0.5.
+cppo_b2_bound <- function(baseline) {
+  a <- baseline_cutpoints(baseline)
+  a[length(a)] - a[length(a) - 1L]
+}
+
+cppo_b2_for <- function(baseline, b1 = 0.5, margin = 0.02) {
+  round(max(-b1, cppo_b2_bound(baseline) + margin), 2)
+}
+stopifnot(cppo_b2_for(BASELINES$ecmo) == -0.1)   # the manuscript's value; arrays 1-600 unchanged
+
+# DGM4 (none_true). The ECMO version specifies the treated arm directly as
+# the manuscript's Table 5 vector. For other baselines the treated arm applies
+# the SAME per-category relative change: p_treat_k proportional to
+# p_control_k * exp(delta_k) with delta_k = log(ECMO treated / ECMO control),
+# renormalized. Under the ECMO baseline this reproduces the Table 5 vector
+# exactly; under another baseline it is "the same multiplicative perturbation
+# of each category", which is baseline-agnostic and keeps the DGM outside
+# every model class considered (A(M) > 0 for all of them, by the screen).
+NONE_TRUE_ECMO_TREAT <- c(0.290, 0.110, 0.050, 0.090, 0.020, 0.440)
+
+none_true_treat <- function(baseline) {
+  delta <- log(NONE_TRUE_ECMO_TREAT / BASELINES$ecmo)
+  p <- baseline * exp(delta)
+  p / sum(p)
+}
+stopifnot(max(abs(none_true_treat(BASELINES$ecmo) - NONE_TRUE_ECMO_TREAT)) < 1e-12)
+
+
+## ---------------------------------------------------------------------------
 ## Scenarios
 ##
 ## Effect sizes are the manuscript's Table 5 values; the label in each comment
-## is that table's row. Every scenario shares BASELINE_PROBS at A = W = 0.
+## is that table's row. Every scenario with a given baseline sits exactly on
+## that baseline at A = W = 0.
 ## ---------------------------------------------------------------------------
 
 true_prob_scenario <- function(dat, scenario, cutoff_level = "5") {
+  parts <- scenario_parts(scenario)
+  baseline <- BASELINES[[parts$baseline]]
+
   switch(
-    scenario,
+    parts$dgm,
 
     # Table 5 row 1: no treatment effect. Every model is correctly specified
     # with respect to treatment, so this is the type I error scenario.
-    null = true_prob_po(dat, b1 = 0),
+    null = true_prob_po(dat, b1 = 0, baseline = baseline),
 
     # Table 5 row 6: PO with LOR 0.5. PO true, hence CPPO and TsCO also
     # satisfied with respect to treatment.
-    po_alt = true_prob_po(dat, b1 = 0.5),
+    po_alt = true_prob_po(dat, b1 = 0.5, baseline = baseline),
 
-    # Table 5 row 5: CPPO {b1, b2} = {0.5, -0.1}. Neither PO nor TsCO true.
-    cppo_alt = true_prob_cppo(dat, b1 = 0.5, b2 = -0.1),
+    # Table 5 row 5: CPPO {b1, b2} = {0.5, -0.1} under the ECMO baseline;
+    # b2 by cppo_b2_for() in general. Neither PO nor TsCO true.
+    cppo_alt = true_prob_cppo(dat, b1 = 0.5, b2 = cppo_b2_for(baseline, b1 = 0.5),
+                              baseline = baseline),
 
     # Table 5 row 3: TsCO {b1, b2} = {0.5, 0.15}. Neither PO nor CPPO true.
     tsco_alt = true_prob_tsco(dat, b1 = 0.5, b2 = 0.15,
-                              cutoff_level = cutoff_level, stage2 = "po"),
+                              cutoff_level = cutoff_level, stage2 = "po",
+                              baseline = baseline),
 
     # Table 5 row 4: TsCO {b1, b2} = {0, 0.25}. A pure stage-2 effect, which a
     # PO analysis has no way to represent.
     tsco_alt_stage2 = true_prob_tsco(dat, b1 = 0, b2 = 0.25,
-                                     cutoff_level = cutoff_level, stage2 = "po"),
+                                     cutoff_level = cutoff_level, stage2 = "po",
+                                     baseline = baseline),
 
-    # Table 5 row 2: treatment distribution given directly; no model is true.
+    # TsCO {b1, b2} = {0.5, 0}: the treatment moves the lower categories and
+    # leaves the top one alone (the ECMO circuit's actual hypothesis). The true
+    # treatment effect on Pr(Y = K - 1) is exactly zero; a PO analysis is
+    # forced to report one (its KL projection has Delta_5 of -3.0 points).
+    tsco_alt_stage1 = true_prob_tsco(dat, b1 = 0.5, b2 = 0,
+                                     cutoff_level = cutoff_level, stage2 = "po",
+                                     baseline = baseline),
+
+    # TsCO {b1, b2} = {0.5, 0.15} as in tsco_alt, but the covariate W has
+    # equal and OPPOSITE effects in the two stages, at half the common
+    # magnitude: +0.25 on the lower categories, -0.25 on the top one -- a
+    # risk factor for adverse events that is protective against death. The
+    # treatment structure is tsco_alt's, so inference about Z is unchanged;
+    # what changes is that every single-stage class is now misspecified in W
+    # as well. The PO projection reports W as net protective (coefficient
+    # -0.14 against +0.25 on the lower categories) and has about 2.3x
+    # tsco_alt's approximation divergence. (At the full magnitude, +0.5 /
+    # -0.5, the divergence is 7x and its bars dwarf every other panel; the
+    # half magnitude keeps the reversal and the common axis.)
+    tsco_alt_wsign = true_prob_tsco(dat, b1 = 0.5, b2 = 0.15,
+                                    cutoff_level = cutoff_level, stage2 = "po",
+                                    beta1_W = BETA_W / 2, beta2_W = -BETA_W / 2,
+                                    baseline = baseline),
+
+    # Table 5 row 2: treatment distribution given directly under the ECMO
+    # baseline, by none_true_treat() in general; no model is true.
     none_true = true_prob_vectors(
       dat,
-      p_treat = c(0.290, 0.110, 0.050, 0.090, 0.020, 0.440)
+      p_control = baseline,
+      p_treat = none_true_treat(baseline)
     ),
 
-    stop("Unknown scenario: ", scenario)
+    stop("Unknown dgm: ", parts$dgm)
   )
 }
